@@ -1,7 +1,8 @@
 # ZITADEL Login V2: standalone Next.js login UI with the Hero background (same image as nova's admin
 # login), mounted from a ConfigMap because the CSP allows same-origin images only. Do NOT set the other
 # NEXT_PUBLIC_THEME_* vars at runtime (hydration mismatch). Core API auth is the PAT of machine user
-# "login-client". Stateless: two replicas on different nodes, rolled one at a time, with a PDB
+# "zitadel-login" (IAM_LOGIN_CLIENT) in the platform organization, never nova's (see login-secret.sops.yaml).
+# Stateless: two replicas on different nodes, rolled one at a time, with a PDB
 # (pdb.yaml), like core.
 apiVersion: apps/v1
 kind: Deployment

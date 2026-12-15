@@ -9,10 +9,11 @@
 # `oidc:<role>`. Granting a role to a person is therefore a console action, not a commit.
 #   projectRoleCheck=true  a user with no role in this project cannot sign in to it at all.
 #   projectRoleAssertion   the roles ride in the ID token.
-# Runs on the setup token (secret zitadel-setup-pat, an instance owner that nova does not hold), so
+# Runs on the setup token (secret zitadel-setup-pat, an instance owner that nova does not hold), and
 # every call names the organization that owns the project (ZITADEL_ORG_ID, sent as x-zitadel-orgid).
-# Without it the management API acts in the token owner's organization: it would find no
-# `kubernetes` project there and create a second one, with a client id no node trusts.
+# Without it the management API acts in the token owner's organization; were that ever another
+# one, the Job would find no `kubernetes` project there and create a second, with a client id no
+# node trusts.
 # It never deletes anything and never edits an existing project or application, so a console change
 # survives; delete the project in the console to have this Job rebuild it.
 # The client id is public. Read it from the log, then put it in talos/topf.yaml data.oidcClientId:
@@ -81,10 +82,13 @@ spec:
           env:
             - name: ZITADEL_URL
               value: https://auth.example.com
-            # The organization that owns the `kubernetes` project, and nova's users. Moving the
-            # project to another organization means a new project, so a new client id on the nodes.
+            # The `platform` organization, which owns the `kubernetes` project and the accounts that
+            # may hold its roles. Never nova's: nova's token may grant any role of a project in its
+            # own organization (the unpublished kubectl-oidc.md, "Who can grant platform-admin").
+            # Moving the project to another organization means a new project, so a new client id
+            # on the nodes.
             - name: ZITADEL_ORG_ID
-              value: "381186846119493833"
+              value: "404019459552968968"
             - name: ZITADEL_PAT
               valueFrom:
                 secretKeyRef:

@@ -5,19 +5,19 @@ metadata:
     namespace: wg-portal
 type: kubernetes.io/dockerconfigjson
 stringData:
-    .dockerconfigjson: ENC[AES256_GCM,data:1zw=,iv:/VXOPsp0FIhtqWgQ5c9vmAe63GixltJldCo2DebjmUk=,tag:+xgOuXrq5pTTNZkQUBqBqw==,type:str]
+    .dockerconfigjson: ENC[AES256_GCM,data:swE=,iv:DBuY9asQnaI3xKRbuga7osXoFswPj1D/Dyw9nM72sXk=,tag:dDATsY3O6jQ2wxVCZMothw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB6OFJ2ZGFGMWJWU3V5UFVw
-            V3hhdDVGb3RjU2dtVU9nRzE4U0ZmdGVZaWlzCkRFOUMxckhONWUyTk15UzhiTGUy
-            c2crZ2YycXRBaXNqMWZtWjlvZVQrVGcKLS0tIEdGbVdQNC9UN1JTN1V6ZUx4dkpQ
-            OUNXb1JqaDFXSWY1YitZRHJIWS9haXMK+mYC1REVXkx1+ZOiy27pzlNC2TlZ+Pdc
-            1De7f/teT/IduaiR/kjv4dWDYRqGp5Y0u1TdmOQZ58trOqG4Kpv/uA==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBBRndwMCs1dFVhcE11Ny9C
+            ZG1QRVdEbitnK1BQL214Y3pzNHhYVks3ZTJnCktUMnV3NytXNnVwT1lhMjE4a0pQ
+            K2Q5cGdKbWlrNFhoVk5rS21tSFF2WG8KLS0tIHA2aFlYYnVDcHNSb2FUQXl5WHc1
+            eWNXQkJoSjVubUo4L1hoZjFMSjh4OWMKEcxXPoAPMgoGoP08tDMttlguuWNy0DHe
+            cYjK+gidjCAa64ceUCgAsxI1wo1SBaH4GMHaU6cwXh7mcml3sDf/cA==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T07:03:55Z"
-    mac: ENC[AES256_GCM,data:wOozu/UC8R+/MgIUXewsCZIzfRKRRjDSV96cWQeNXeW8zcEyQ7e0jDmpmcIOFJHmdPTwdmloBNkmT3ZfFL+u2MkWpcFqtmD9BVmretIkCdhXPrLtbJJZkgKpuMeZ8rc9TzDb0HB2ZPDkuUChOHvL0ikpVK58eIKcxpNwsnsCPrs=,iv:NIoZZzvcZNxA6+yFnVw7dsLAKp1zhq1Ysm1Hka0jQE0=,tag:qyR21bReWsKp9i076fQ1Ow==,type:str]
+    lastmodified: "2026-12-15T07:06:59Z"
+    mac: ENC[AES256_GCM,data:EYggRQxIsA0y73uMGXSqdzEfkNWICkdgztUMczGX1rqIHjuB87pY56bZjZ4z5kiWaZdLP6vGAnJUCdLUDDft0Ob6/a1Ftn7CIuI68+vRr1M9hdVe4D+eClgSXLInYUV4Jq/P0S+yEFiFodRiJ2YtNRey7T/C3A0UIQIQoXCowe0=,iv:M2Zo9HCAGuntUapbkkzfpucJa7baSu7tLuyV3KEyxKs=,tag:nvFnQsTAH7vXy7lVDXnI+w==,type:str]
     version: 3.13.3

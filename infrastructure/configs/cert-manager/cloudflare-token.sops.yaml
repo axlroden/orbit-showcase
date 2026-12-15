@@ -5,19 +5,19 @@ metadata:
     namespace: cert-manager
 type: Opaque
 stringData:
-    api-token: ENC[AES256_GCM,data:arw3nYcpxMszRNkXA4Q=,iv:UxEVKEzhumP7rlJr6mOetkdYsDizXkEoviYbRHEK6ho=,tag:1erukDMsG66mnnvztJX6Dg==,type:str]
+    api-token: ENC[AES256_GCM,data:bXSZ7Q8bH4B9YxHLOAk=,iv:UCfxZzr0W+ueP4dz8oxFzZTG0FnU5rvWMCrbYAjN9tQ=,tag:TlnPUMvw4dv5rh4Yc5kCMw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBJbFBsZ3hkOXlwamY3cEU4
-            UXA5d0JmdUwyclFLNXlnUzhLK0p5T1g2OXkwCk1mZmo5WHVabGxjaDFnRHppR2JQ
-            cDNOQWZSVGg3cmowb3lOVjBrQlo2NGcKLS0tIFJIcDZGV3N1Z3U0VnBoOFlTc21T
-            MDA0UzFBak5IdUxVTlZEekhZd3FxYVkKD64upsreMT9noUhT0LSk//4sj0mAz5zE
-            KbCARzHhx84z538o005qawlc+VFNx46bRjxI4hv36fFubbEfUf425A==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBMcUFROTZXbEVDL0NDRHVE
+            czRmMmNMZFZVNEVqb3NmS1QzZUs0cFBkSWp3CmhZUzF5Q2UrdmdlWHlUL1p0RnBU
+            SnVkZm16dUNiL0dWR01ONGt4aVZYS3cKLS0tIERhenlJYXpHck5QM3RPNlU0Y1du
+            NENoZ3VVaDBITkVDbFdvZVdtdnIvV1UKhPV5TLMRMXKpqOdHUW9jyll4576JjWvT
+            LEjOKjWvsX2X+Of4vW5yMgfY3tmRwsXVE6kP6ZrfI0vkAt2GdhI47w==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T07:03:54Z"
-    mac: ENC[AES256_GCM,data:AImji6vehhiHTmBn/z3WEbk1YNX7sAUBszF92zyvgMFuPonX+GIJxnS6W9GrwYDO92CJnKEopwMHV+5h0hePck/Z45v9U95rBhHqW1pADom2F2ag3WsNe8mQxvhMS2FuHEdf96jD9S6ryurLbkAeWwA3rDuxyD7FNsGPWFlDRnE=,iv:rX+FKZ9pY5G635cKPfRxHH1O+CHgMzhQSkADDjboPLY=,tag:8prBoJ/ybwQNnKlUUczDzA==,type:str]
+    lastmodified: "2026-12-15T07:06:57Z"
+    mac: ENC[AES256_GCM,data:trhrhMtKqg2pYSe83k4nrOdtrNjdicvJypQWcI39oI2ZKUhx51S75N+zwgMes21omAiq+b1pswMDwbyfJThq4m96O7k8t3sVOPpGXopopWcoFoYn3l4OFtoGEILjphnwyBr/yL2QeggMz8BMYfzWzvPx9eGFJy0kF/pfjZhNCD0=,iv:SNPMHxFrDf/A/ufut+P3anWDsUmaeVqbtpwVBFcZqPo=,tag:CpZkw/oyQtU6qQ5L3Gy1qQ==,type:str]
     version: 3.13.3

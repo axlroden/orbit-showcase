@@ -5,7 +5,9 @@ or config), `login-deployment.yaml` (patched login v2, see `login-image/`). Conf
 `message-texts-job.yaml` and `kubernetes-oidc-job.yaml` write instance and project settings through
 the API with the setup token (`setup-pat.sops.yaml`, machine user `zitadel-setup`, an instance
 owner in the `platform` organization). Nothing else reads that token; nova has its own, limited to
-managing users in its organization.
+managing users in its organization. The login UI reaches core as machine user `zitadel-login`
+(`IAM_LOGIN_CLIENT`), also in `platform` (`login-secret.sops.yaml`). Nothing that holds an instance
+role, and no account that may hold a `kubernetes` role, belongs in nova's organization.
 
 ## Email footers
 
@@ -51,5 +53,5 @@ Recovery (v2 API, `$ID` = user id):
 
 Never paste a code or reset link into a ticket.
 
-The `kubernetes` project, its roles and the `kubectl` application are created by
-a Job (`kubernetes-oidc-job.yaml`).
+The `kubernetes` project, its roles and the `kubectl` application, in the `platform` organization,
+are created by a Job (`kubernetes-oidc-job.yaml`).
