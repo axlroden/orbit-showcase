@@ -1,9 +1,9 @@
-# One of three parking patches for the kube-router canary (one document per
-# file: kustomize 5.6, the version CI pins, segfaults on a multi-document
-# patch file under `patches:`). The original header:
-#
-# Parking overlay for the kube-router canary: prunes its three policies only
-# while enforcement is proven in a disposable namespace.
+# One of three patches deleting Flux's stock NetworkPolicies from
+# gotk-components.yaml (one document per file: kustomize 5.6, the version CI
+# pins, segfaults on a multi-document patch file under `patches:`).
+# infrastructure/configs/flux/networkpolicy.yaml replaces all three: the stock
+# allow-webhooks admits pods in any namespace, while the receiver's real callers
+# arrive through hostNetwork Traefik from the node addresses.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

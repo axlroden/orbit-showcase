@@ -1,0 +1,48 @@
+# Default-deny ingress for flux-system. The allow-list is what conntrack on all three nodes showed reaching these
+# pods (2026-12-15), checked against the manifests:
+#   - the controllers fetch artifacts from source-controller and post events to notification-controller, both on
+#     pod port 9090 (Service port 80), from inside the namespace;
+#   - VictoriaMetrics scrapes every controller on 8080 (job flux);
+#   - GitHub's push webhooks reach notification-controller's receiver on 9292 through hostNetwork Traefik
+#     (flux-webhook.example.com), so they arrive from the node addresses, not a pod. Both families are carried,
+#     as the unpublished check-networkpolicy-node-ips.sh requires; Traefik on another node arrives from its flannel.1 /32.
+# Kubelet probes on 9440 come from the pod's own node, which kube-router admits before any policy.
+# This replaces Flux's stock allow-egress, allow-scraping and allow-webhooks, which
+# clusters/prod/flux-system/park-*.yaml delete: their webhook rule admits pods in any namespace and not the node
+# addresses Traefik arrives from. It lives here beside the Receiver rather than under clusters/, where the
+# node-address checks would not see it.
+# Losing the 9090 rule stops every reconcile, including the one that would apply a revert, so a git revert alone
+# cannot undo it: merge the revert, then `kubectl -n flux-system delete netpol default-deny-ingress` so
+# kustomize-controller can fetch it. Egress stays open (Git, registries, the apiserver).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: flux-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9090
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports:
+        - protocol: TCP
+          port: 9292
