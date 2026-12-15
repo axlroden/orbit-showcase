@@ -27,6 +27,9 @@ spec:
       backoffLimit: 2
       activeDeadlineSeconds: 1800
       template:
+        metadata:
+          labels:
+            app: nova-dump-garage-stopgap # selected by its egress policy (nova's unpublished networkpolicy.yaml)
         spec:
           restartPolicy: Never
           securityContext:
