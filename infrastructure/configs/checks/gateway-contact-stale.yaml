@@ -98,6 +98,16 @@ spec:
                 - |
                   fail() { echo "FATAL: $1" >&2; exit 1; }
 
+                  # Every curl here retries a refused connection inside this
+                  # pod. Network policy is kube-router, which adds a new pod's
+                  # address to a policy a few seconds after the pod starts, so
+                  # a connection made the moment this Job starts can be refused
+                  # by a policy that allows it (measured in
+                  # infrastructure/configs/backups/zabbix-dump-offsite.yaml).
+                  # backoffLimit 0 gives no second pod, and a second pod would
+                  # be just as new. --retry-max-time 20 is under --max-time 30,
+                  # so a request that times out is not repeated.
+
                   # THE FLOOR UNDER THE INFERRED INVENTORY.
                   #
                   # Everything below infers the gateway list from the access
@@ -148,7 +158,7 @@ spec:
                   # -f turns the HTTP status into an exit code so the failure
                   # is classified where it happens.
                   metrics=$(printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
-                    | curl -sS -f --max-time 30 --config - "$NOVA/metrics") \
+                    | curl -sS -f --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --retry-connrefused --config - "$NOVA/metrics") \
                     || fail "nova metrics request failed - the gateway inventory is unreadable, and an unreadable inventory is not a pass. curl exit 22 is an HTTP error, and the two worth naming are 401 - the NOVA_TOKEN this job carries has drifted apart from the NOVA_METRICS_TOKEN nova holds, two copies of one value - and 503, nova carrying no token at all"
 
                   # nova publishes the inventory SIZE unconditionally, at zero
@@ -201,7 +211,7 @@ spec:
                   # failure this check exists to remove, so it must not have it.
                   loki() { # loki <path> <query> [extra args...]
                     path=$1; q=$2; shift 2
-                    out=$(curl -sS --max-time 30 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    out=$(curl -sS --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --retry-connrefused -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
                       || fail "Loki request to $path failed"
                     echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"

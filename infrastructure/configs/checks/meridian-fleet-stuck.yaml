@@ -96,6 +96,16 @@ spec:
                 - |
                   fail() { echo "FATAL: $1" >&2; exit 1; }
 
+                  # Every curl here retries a refused connection inside this
+                  # pod. Network policy is kube-router, which adds a new pod's
+                  # address to a policy a few seconds after the pod starts, so
+                  # a connection made the moment this Job starts can be refused
+                  # by a policy that allows it (measured in
+                  # infrastructure/configs/backups/zabbix-dump-offsite.yaml).
+                  # backoffLimit 0 gives no second pod, and a second pod would
+                  # be just as new. --retry-max-time 20 is under --max-time 30,
+                  # so a request that times out is not repeated.
+
                   # THE TWO NEW FLOORS ARE VALIDATED, and the question that
                   # earns the code is not "are they validated" but "is there an
                   # accepted value for which they cover NOTHING". For both that
@@ -158,7 +168,7 @@ spec:
                       */query) set -- "$@" --data-urlencode "time=$NOW" ;;
                       */query_range) set -- "$@" --data-urlencode "end=$NOW" ;;
                     esac
-                    out=$(curl -sS --max-time 30 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    out=$(curl -sS --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --retry-connrefused -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
                       || fail "Loki request to $path failed"
                     echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"
@@ -177,7 +187,7 @@ spec:
                   # -f turns the HTTP status into an exit code so the failure
                   # is classified where it happens.
                   metrics=$(printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
-                    | curl -sS -f --max-time 30 --config - "$NOVA/metrics") \
+                    | curl -sS -f --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --retry-connrefused --config - "$NOVA/metrics") \
                     || fail "nova metrics request failed - the fleet inventory is unreadable, and an unreadable inventory is not a pass. curl exit 22 is an HTTP error, and the two worth naming are 401 - the NOVA_TOKEN this job carries has drifted apart from the NOVA_METRICS_TOKEN nova holds, two copies of one value - and 503, nova carrying no token at all"
 
                   # The instrument check, kept from the Loki-inventory version
