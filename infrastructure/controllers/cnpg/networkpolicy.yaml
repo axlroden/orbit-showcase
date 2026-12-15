@@ -1,0 +1,28 @@
+# Default-deny ingress for cnpg-system. The only inbound flow is the kube-apiserver calling the operator's
+# admission/conversion webhook on :9443. The apiserver is hostNetwork, so it arrives from the node
+# addresses. Both node address families are carried, as scripts/check-networkpolicy-node-ips.sh requires;
+# a call to an operator pod on another node arrives from that node's flannel.1 /32. Losing this rule makes every
+# Cluster, Backup and ScheduledBackup write fail admission. The operator's own metrics are not scraped
+# (the cnpg job scrapes the database pods), so no monitoring allowance. Egress stays open: the operator
+# reaches every database pod on 8000 and 5432, which the database namespaces' policies already admit.
+# Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: cnpg-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports:
+        - protocol: TCP
+          port: 9443
