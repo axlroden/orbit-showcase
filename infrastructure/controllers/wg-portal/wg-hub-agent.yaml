@@ -124,6 +124,11 @@ spec:
       # anchors, hub-dns-follow).
       # Pinned to a node that also runs CI runners (node-2 has no taint); keeping the
       # keys off runner nodes is open (design section 3). The 30s tolerations are wg-portal's.
+      # unschedulable: this pod may run on ONE node, so a cordon must not keep it off that node. A drain
+      # still evicts it (it is not a DaemonSet pod); its replacement starts again on the cordoned node
+      # instead of staying Pending. Without it the kernel kept wg0 and wg1 only until the reboot after the
+      # drain, and the uncordon that brings them back needed the API through this very hub. The followers
+      # (nova-radius, dnsdist ...) do not tolerate a cordon and still wait for the uncordon.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -133,6 +138,7 @@ spec:
       tolerations:
         - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
         - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
           # nova master 7ebff7d1, build-2952 (nova#975: no removal budget, floor or
@@ -244,6 +250,8 @@ spec:
       # bind UDP 51821 and 51822 in the host netns. The label is app: wg-hub-agent-hub-2, NOT wg-hub-agent-hub:
       # the followers (nova-radius, dnsdist, coredns-offhub ...) select the exact value wg-hub-agent-hub, so this pod
       # neither anchors them nor trips coredns-offhub's anti-affinity. A hub move is a PR (this node name).
+      # unschedulable: the same reason as the hub 1 agent's (see its comment); a cordon must not keep a pod
+      # pinned to one node off that node.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -253,6 +261,7 @@ spec:
       tolerations:
         - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
         - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
           # Same image as the hub 1 agent (see its comment); bump both together.
