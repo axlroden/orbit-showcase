@@ -5,19 +5,19 @@ metadata:
     namespace: wg-portal
 type: Opaque
 stringData:
-    NOVA_WG_SEAL_KEY_1: ENC[AES256_GCM,data:H1vNRYeSl2jCjYvOZVS5+/9PrIfebQs=,iv:4sf8LZT1yVYVf0l2jztwvUH4u6SZMxSyooVceNDIIMw=,tag:hPmtRhTpAjuySoMpMhYHCA==,type:str]
+    NOVA_WG_SEAL_KEY_1: ENC[AES256_GCM,data:OV1ALKqR8qtO/oMCR6MQBcvLjy155DM=,iv:DdWvSqKoE4t+Rb0Q1mO4lUk1EqRL2VjnWKfBu5KRIEY=,tag:oKDX8S+lts1ci4WsUgnpxg==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBLSEJRNnlwWnNMaWxyQ0J2
-            SXRLWlB4bWhFVHNDTHFYY1BQbWJESUpGSmd3CnNUV1ZubmgzWjZkQ2RNUlBZWTRz
-            bVdWakRQZG50ZTAwczQ1QlR0WXdLS2MKLS0tIGYraVAySUxhQ2R3S2QxS09jOWxv
-            NEQzZDM2UUtwRzhVMjRnWHR2VjZSclEKGXTXILNVNMXfrA9HOfb3GOnqdja8qpT0
-            T8kiKTj4nfPlz8cSoN+xhQqedLASgnvIrxsKoQ+SDcVhAqVyskid0A==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBGbmlWQnMwU2RKWkFER3Fm
+            YysyVUk5cksvVGRhSklHbGozRFRxenFHaHlnCjIxUzJiMlptSzN5SGdyZHcyeWU4
+            dVpsU28zWktJU0VrdEF1T1o0U2VrK1UKLS0tIElXd0ZPSk5vamVmZGxwVExWSXpU
+            Y3VmZ2grMGVGeUlac2R1V3BXeVRiZWsKI+zfYdeREbkfv36tbw3a0Kr2Auph2EAW
+            6rb7pRXh8S2zB3KII6KTL/2fDkvO1OmZ4oPUaArkjxKQtmraLFkcrw==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T06:34:18Z"
-    mac: ENC[AES256_GCM,data:xLhTab7CVjGj69B6FOVAQxhMhPBEiPdQelEP8Tc34n9CZmuBc4E6pc2pokBMTDdGrBu3WPs9wpGQ6h9WzI0Wo+Fda39c8eCSrTVy4BYgx4qdAwCp36JD93T518H2ufEGSxith8N2DD3keIVcnHIgbVJR8SS4Rt4UppIa4eocmTE=,iv:Rev4YU8trpcUZ3GCUekPpSfMSorUcfaQwJA8JnJCgg8=,tag:St6df5y0winLqc8Z2fHUmQ==,type:str]
+    lastmodified: "2026-12-15T06:42:47Z"
+    mac: ENC[AES256_GCM,data:vuMELnJIBmOr9w4IqW3hsdfADiIMTsUQPwaxNus660Sd1DtblZHvAo0r2rhFxYh4UpCYziFdT5oTY/MIGxXJvfPo1rKolH2cPfh2ox6GXxSZ1G0/pY0GeY2fiV6Y5WtdFtTusxvTlGWtc9ZNLErXTQUnR8P8SjoDL4z1d8BJnME=,iv:16+1xtcYWMNiuhmi2dfq7UB56Jh0r7yY6MEo6jgnSro=,tag:9UQqXiGt38/DZQCcx7CktQ==,type:str]
     version: 3.13.3
