@@ -1,7 +1,10 @@
-# Default-deny ingress for the built-in namespaces that run no workloads of their own: default (only the
-# kubernetes Service, backed by the hostNetwork apiserver), kube-public and kube-node-lease (objects only).
-# kube-system is not here: CoreDNS, kube-router and flannel live there and need their flows derived first.
-# These select no pod today; they make a pod someone schedules into one of them start closed.
+# Default-deny ingress and egress for the built-in namespaces that run no workloads of their own: default
+# (only the kubernetes Service, backed by the hostNetwork apiserver), kube-public and kube-node-lease
+# (objects only). kube-system is not here: CoreDNS, kube-router and flannel live there and need their flows
+# derived first.
+# These select no pod today; they make a pod someone schedules into one of them start closed, both ways.
+# A debug pod started with a bare `kubectl run` lands in default and can reach nothing, not even DNS: run
+# it in a throwaway namespace instead.
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 ---
 apiVersion: networking.k8s.io/v1
@@ -17,6 +20,16 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: default-deny-egress
+  namespace: default
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: default-deny-ingress
   namespace: kube-public
 spec:
@@ -27,9 +40,29 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: default-deny-egress
+  namespace: kube-public
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: default-deny-ingress
   namespace: kube-node-lease
 spec:
   podSelector: {}
   policyTypes:
     - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: kube-node-lease
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress

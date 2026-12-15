@@ -1,5 +1,6 @@
-# Default-deny ingress for reloader. It watches the apiserver and restarts workloads; nothing scrapes or
-# calls it (no scrape job names its metrics port), so there is no flow to allow. Egress stays open.
+# Default-deny ingress and egress for reloader. It watches the apiserver and restarts workloads; nothing
+# scrapes or calls it (no scrape job names its metrics port), so no ingress is allowed, and its only
+# outbound flow is the apiserver (no alert webhook is configured).
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -10,3 +11,25 @@ spec:
   podSelector: {}
   policyTypes:
     - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: reloader
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # The apiserver is hostNetwork, so only an ipBlock on the three control-plane node IPs can express it.
+    # Pods dial the kubernetes Service (10.96.0.1:443); the policy sees it after kube-proxy rewrites it to a
+    # node IP on 6443. Same set as infrastructure/configs/checks/networkpolicy-node-ips.txt, enforced by
+    # the unpublished check-networkpolicy-node-ips.sh: on a node replacement, fix the mismatch, do not widen this.
+    # No DNS rule: in-cluster clients read the apiserver address from KUBERNETES_SERVICE_HOST, an IP.
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }

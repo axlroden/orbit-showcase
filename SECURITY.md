@@ -54,8 +54,9 @@ and Pod Security Admission `restricted` on a majority of namespaces.
 
 Listed so you do not have to find them:
 
-- **Default-deny NetworkPolicy is not universal.** Most namespaces have a policy and
-  most policies are ingress-only. A namespace with no policy is unrestricted.
+- **Default-deny NetworkPolicy is not universal.** Default-deny ingress covers all but
+  a few namespaces; default-deny egress covers fewer. A namespace with no policy in a
+  direction is unrestricted in that direction.
 - **Flux controllers hold cluster-admin.** App Kustomizations apply as a per-app
   account confined to its own namespaces, and HelmReleases install as an account of
   their own namespace, but the infrastructure Kustomizations and the controllers'

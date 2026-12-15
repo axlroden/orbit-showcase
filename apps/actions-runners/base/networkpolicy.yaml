@@ -1,6 +1,6 @@
-# Default-deny ingress for the actions-runners namespace. It runs no pods: it only carries the secret-pairing
-# RoleBinding (the runner pools live in actions-runners-<pool>, which have their own policies), so there is
-# no flow to allow. The policy exists so a pod added here later starts closed.
+# Default-deny ingress and egress for the actions-runners namespace. It runs no pods: it only carries the
+# secret-pairing RoleBinding (the runner pools live in actions-runners-<pool>, which have their own policies),
+# so there is no flow to allow either way. The policies exist so a pod added here later starts closed.
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -11,3 +11,13 @@ spec:
   podSelector: {}
   policyTypes:
     - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: actions-runners
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress

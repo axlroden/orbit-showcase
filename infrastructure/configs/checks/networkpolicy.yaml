@@ -1,5 +1,8 @@
-# The checks are CronJobs that only call out (the API server, the metrics
-# store); nothing connects to them, so no ingress is allowed.
+# The checks are CronJobs that only call out, and only to the apiserver: each runs kubectl in-cluster
+# (secret-pairing from Python) and reports through its exit status, which the JobFailed alert
+# (infrastructure/controllers/monitoring/vmalert.yaml) reads. Nothing connects to them, so no ingress is allowed.
+# secret-pairing reads every Secret in its scope; the egress policy keeps that reach from going anywhere
+# but the apiserver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -9,3 +12,25 @@ spec:
   podSelector: {}
   policyTypes:
     - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: platform-checks
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    # The apiserver is hostNetwork, so only an ipBlock on the three control-plane node IPs can express it.
+    # Pods dial the kubernetes Service (10.96.0.1:443); the policy sees it after kube-proxy rewrites it to a
+    # node IP on 6443. Same set as infrastructure/configs/checks/networkpolicy-node-ips.txt, enforced by
+    # the unpublished check-networkpolicy-node-ips.sh: on a node replacement, fix the mismatch, do not widen this.
+    # No DNS rule: in-cluster clients read the apiserver address from KUBERNETES_SERVICE_HOST, an IP.
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
