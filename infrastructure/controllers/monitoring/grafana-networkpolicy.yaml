@@ -7,8 +7,9 @@
 # no policy filters, and kube-router admits kubelet probes from the pod's own
 # node (keep-backend's probes pass under keep's default-deny the same way).
 #
-# Selects ONLY Grafana's pods. The rest of monitoring has no policy and stays
-# open; a namespace-wide default-deny would cut VM's scrapes and Alertmanager.
+# Selects ONLY Grafana's pods. The namespace's default-deny-ingress
+# (networkpolicy.yaml) lists ports and leaves 3000 out, so this policy alone
+# decides who reaches Grafana.
 # Port 3000 is the pod port: the Service's 80 is DNAT'd before policy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
