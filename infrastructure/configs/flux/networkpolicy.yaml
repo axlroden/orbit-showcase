@@ -13,7 +13,8 @@
 # node-address checks would not see it.
 # Losing the 9090 rule stops every reconcile, including the one that would apply a revert, so a git revert alone
 # cannot undo it: merge the revert, then `kubectl -n flux-system delete netpol default-deny-ingress` so
-# kustomize-controller can fetch it. Egress stays open (Git, registries, the apiserver).
+# kustomize-controller can fetch it. Default-deny egress and each controller's allowances (Git, registries, the
+# apiserver, Alertmanager) follow, at the end, with the same kind of break-glass step.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -46,3 +47,130 @@ spec:
       ports:
         - protocol: TCP
           port: 9292
+---
+# Default-deny egress for flux-system: DNS, the apiserver (the node addresses on 6443, as policy sees it after DNAT),
+# and the namespace's own 9090, where every controller fetches artifacts from source-controller and posts events to
+# notification-controller. The policies after it add each controller's outside destinations.
+# Losing any of this stops every reconcile, including the one that would apply a revert. Then:
+# `flux suspend kustomization config-flux`, `kubectl -n flux-system delete networkpolicy default-deny-egress
+# source-controller-egress image-automation-controller-egress image-reflector-controller-egress
+# notification-controller-egress`, merge the revert, run `flux reconcile source git flux-system` until it reports the
+# revert's revision, and only then `flux resume kustomization config-flux`. Resuming before that fetch reapplies the
+# five policies from the old revision.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: flux-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: 9090 }
+---
+# source-controller fetches this repository from GitHub over SSH (22) and the charts and OCI artifacts over HTTPS
+# (443): ghcr.io, quay.io and the GitHub Pages chart repositories, with their CDNs. Their addresses are not stable,
+# so the rule scopes the ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: source-controller-egress
+  namespace: flux-system
+spec:
+  podSelector:
+    matchLabels:
+      app: source-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 22 }
+        - { protocol: TCP, port: 443 }
+---
+# image-automation-controller clones this repository and pushes image bumps to master over SSH
+# (clusters/prod/image-automation.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: image-automation-controller-egress
+  namespace: flux-system
+spec:
+  podSelector:
+    matchLabels:
+      app: image-automation-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 22 }
+---
+# image-reflector-controller lists the image tags on ghcr.io over HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: image-reflector-controller-egress
+  namespace: flux-system
+spec:
+  podSelector:
+    matchLabels:
+      app: image-reflector-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# notification-controller's one Provider is Alertmanager (clusters/prod/notifications.yaml), pod port 9093.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notification-controller-egress
+  namespace: flux-system
+spec:
+  podSelector:
+    matchLabels:
+      app: notification-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app: alertmanager
+      ports:
+        - { protocol: TCP, port: 9093 }
