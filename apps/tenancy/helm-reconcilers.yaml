@@ -1,9 +1,10 @@
 # helm-controller's accounts in the app namespaces that hold a HelmRelease.
 # keep and unifi-os install namespaced charts only, so their account gets the
 # same tenant role as the app: a chart there can do no more than the app
-# itself. diode's chart needs cluster scope; its binding is in
-# clusters/prod/flux-system/helm-reconcilers.yaml, with the policy that lets
-# no Pod or token use any of these accounts.
+# itself. diode's account stays cluster-admin until its upgrade without
+# hydra-maester has deleted that subchart's ClusterRole (the unpublished rbac.md);
+# its binding is in clusters/prod/flux-system/helm-reconcilers.yaml, with the
+# policy that lets no Pod or token use any of these accounts.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

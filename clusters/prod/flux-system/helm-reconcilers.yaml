@@ -6,8 +6,9 @@
 #
 #   cluster-admin (below)    the controller namespaces, whose charts install
 #                            CRDs, ClusterRoles, webhooks, an APIService or a
-#                            StorageClass; and diode, whose chart ships a CRD and
-#                            a ClusterRole (the one app exception, rbac.md).
+#                            StorageClass; and diode, until its upgrade without
+#                            hydra-maester has deleted that subchart's ClusterRole
+#                            and ClusterRoleBinding (the one app exception, rbac.md).
 #   flux-tenant-reconciler   keep and unifi-os (apps/tenancy/helm-reconcilers.yaml).
 #   flux-runner-set-reconciler
 #                            the 17 runner pools (apps/actions-runners/base/helm-reconciler.yaml).

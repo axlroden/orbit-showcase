@@ -1,5 +1,5 @@
 {
-  "kube-linter": 264,
+  "kube-linter": 262,
   "kube-linter-by-check": {
     "dangling-service": 2,
     "drop-net-raw-capability": 9,
@@ -18,19 +18,19 @@
     "run-as-non-root": 31,
     "sensitive-host-mounts": 3,
     "unsafe-sysctls": 1,
-    "unset-cpu-requirements": 20,
-    "unset-memory-requirements": 25
+    "unset-cpu-requirements": 19,
+    "unset-memory-requirements": 24
   },
   "kyverno": {
     "disallow-latest-tag": 8,
     "disallow-privilege-escalation": 25,
     "drop-all-capabilities": 24,
-    "require-image-digest": 92,
+    "require-image-digest": 91,
     "require-non-root": 24,
     "require-pod-security-labels": 0,
-    "require-readiness-probe": 37,
+    "require-readiness-probe": 36,
     "require-readonly-root-filesystem": 52,
-    "require-resources": 20,
+    "require-resources": 19,
     "require-seccomp-runtime-default": 23,
     "restrict-host-network": 0,
     "restrict-host-path": 0,
