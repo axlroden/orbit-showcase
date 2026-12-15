@@ -1,5 +1,6 @@
 # Default-deny ingress: intra-namespace plus Traefik to the API (8080, h2c) and login UI (3000).
-# Egress stays open (nova-db, SMTP, DNS). Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
+# Default-deny egress is the second policy, with pod-scoped allowances after it. Enforced by
+# kube-router (the unpublished netpol-enforcement-runbook.md).
 # Traefik is hostNetwork, so the ipBlock group below is what admits it, not the namespaceSelector.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -36,3 +37,111 @@ spec:
           port: 8080
         - protocol: TCP
           port: 3000
+---
+# Default-deny egress: CoreDNS and the namespace itself (the login UI calls the API on the zitadel Service).
+# Every outside route is pod-scoped below. ZITADEL holds no outside identity provider, Actions target or SMS
+# provider, and its one mail provider is Mailgun EU on 2525 (checked in its database, 2026-12-15); adding any of
+# those needs its route here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: zitadel
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: {}
+---
+# ZITADEL itself: its database in the shared nova-db (zitadel.env), the apiserver for the wait-for-setup init
+# container (which policy sees after DNAT as the node addresses on 6443), and Mailgun EU's SMTP on 2525, whose
+# addresses are not stable, so that rule scopes the port, not the destination.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zitadel-egress
+  namespace: zitadel
+spec:
+  podSelector:
+    matchLabels:
+      app: zitadel
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nova
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: nova-db
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 2525 }
+---
+# The zitadel-setup Job runs `zitadel init` and `zitadel setup` against the same database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zitadel-setup-egress
+  namespace: zitadel
+spec:
+  podSelector:
+    matchLabels:
+      app: zitadel-setup
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nova
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: nova-db
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+# The kubernetes-oidc and message-texts Jobs call ZITADEL's API at https://auth.example.com, which resolves to
+# the node addresses where hostNetwork Traefik listens.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-jobs-egress
+  namespace: zitadel
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [zitadel-kubernetes-oidc, zitadel-message-texts] }
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 443 }
