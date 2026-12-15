@@ -1,3 +1,8 @@
+# TRANSITIONAL: runs as cluster-reconciler for one reconcile so it can prune the
+# Namespace entry its inventory still holds (the copy removed with namespace.yaml;
+# apps-tenancy owns the Namespace now, prune: disabled). Prune reads the object
+# and no app account may read a Namespace. Revert to reconciler-zitadel once it has
+# reconciled on this revision; the unpublished flux-tenancy check names the set.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -5,7 +10,7 @@ metadata:
   namespace: flux-system
 spec:
   path: ./apps/zitadel
-  serviceAccountName: reconciler-zitadel
+  serviceAccountName: cluster-reconciler
   dependsOn:
     - name: apps-tenancy
     - name: infra-configs
