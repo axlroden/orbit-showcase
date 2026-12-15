@@ -5,19 +5,19 @@ metadata:
     namespace: kyverno
 type: kubernetes.io/dockerconfigjson
 stringData:
-    .dockerconfigjson: ENC[AES256_GCM,data:QwE=,iv:azwZGCBtuJf/P5dkUMZges+8Jdy/OKscAJvIxxxeFLw=,tag:0r1R9WrNpkm66z5/+9V7nQ==,type:str]
+    .dockerconfigjson: ENC[AES256_GCM,data:p/4=,iv:2fPMRnh2SuyvFJ9lKaXbbecFzdzibTpxMAC1mR9TYMw=,tag:0O74pUHtFE56vn5anQ7zdw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBwVStNYXdtWFN0S3FOMmpM
-            VGZtUE9MZUgwTFdMRXoyY0ZwV2kxcnROZjNnCklJRVp0YVk3STFGMUtjWnlrQ3lV
-            czQ2MGdwTGNFTmxHWDFzVnRmQTdMMjAKLS0tIGw5MElMNkVNZXc3WkRXV25HajNl
-            QUFrTzRIdFRnMUhld2cwSEZVaDI5SzQKobEA8hEdUdhwvErWSNEZB1MmWs77twR+
-            uB0atudgp/MXckyIldHf20uZE+NdhPaFnRoPj75B2MuBYk+IYMLT0Q==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBLVTU1YjNDOFZiUVBkZUZl
+            d0M4aFQrWVlxRWFBRm9IUHl5M29kZnkxcHpFCldwdnRuM3RJNnpjZU1CWmhSdVRY
+            NkZSaW1OeThVSjZWN3ZiMzNJdGszcGcKLS0tIDFCSGk5VEQrZjRMWUM0b21teVJV
+            MHhDam0vcFVyL0ZoVzAvRzJiSlFGWTQKPsoVcFJ1fV+D13EKfiT81a+uUO2jyniS
+            icS17AzNJVOS7yCTYSpQEePfgDJofVcQrRgaPb1v6zPiqKhpQRFlUA==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T05:41:41Z"
-    mac: ENC[AES256_GCM,data:ALP+zBKJRxcBBGnpLmCkFTEysVKWJ5ovv84rpNACAGWJw0RS3ftU/M7+cYd0hmcx7czcDSDXmPWyhQ1hrkkrm61hPyQdWivNOu1T8cTMVKSpfFxJ6GW7PJJgs8GYKsuU90VxSJqfKGlrJxm/CNj15hDkgccXHPNQZx6Oc/sAt6o=,iv:/DfLzFqBnXM2cmLqGEzkqwOL3rWqtQgJ0rJ2YnlqlJ4=,tag:FiAi5slyOcx7kdHMCfNA+Q==,type:str]
+    lastmodified: "2026-12-15T05:59:07Z"
+    mac: ENC[AES256_GCM,data:yLZuDRyW6ZwcULwJEwcAaLE9uSrnF9SZt3nJ1pUOSLU+0gR5H6eTqA2z0MS2YLzxynHHZaRk1mCPcxwTlAtZs0GM5bPQoH09cO1uUO6KE8xh5YfE6wxU9d/C5xG20DS1J8m7ycwZB5xJ352RjktWhbO9rn3D7imYSjIU6dvqnVE=,iv:6iNM1lpVK9vzwe1twUwfRw+MK8LXocWKWEqu+bvaTEg=,tag:QwNr/FJe3UZHXKwWPHrNPA==,type:str]
     version: 3.13.3
