@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: zitadel-setup-pat
+    namespace: zitadel
+type: Opaque
+stringData:
+    ZITADEL_PAT: ENC[AES256_GCM,data:V5+E6GWLgu/DELIJiBYJlg==,iv:z5mJUMheAtf3YX7sOkoE1zkmHvoaPMCaLHwbv3STwa0=,tag:Rde0aX1wOVRZQtpJyPihew==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBzNnZvb1c5ZDVrdW5scDNz
+            UE4zY25mdGVkeEM3bEVjZ3Y5aUxWQlZzTHhZCkE4bjZsNzJjMVdrbnJGUnM0YjI1
+            WlBOczVkTTE0dkpTM0hkNFdSRnMwdncKLS0tIFdMckpXYWtnR3M3Yml4R0lENWJJ
+            T25hSmlKVmZsWW1ZYWNTajBDTTNiY28K4LBHWyKeiq2i0dGjfYuEbGp4eQoleZdy
+            TxqnAJdCbMGK1r++d9bAS1DU5bXLIUbLjLSjpaTXfW3YY2Y9Oe6VRg==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T05:35:27Z"
+    mac: ENC[AES256_GCM,data:0Enj5R/17D7z/PzPPtPO1EqfciuKLc1F4Xg+hyoEFkqLcRpgdTXAh52YUWf7NZ/Hpw5C/pkfhKaTfE5iVPHlIE9pHnM70FZQAF2YIRdtkLDBfB3h8CMMDipZ2lxy1OfIvJ1Hho5r+nbP3id/g3AbVItDN2RM9QQ83sl5RFWPhn8=,iv:WEfXlYA7ZEtEvAfn90Ok8JyzrCHXuorG4k++pmGzcYM=,tag:KV0UnbUHeXPl5h0ESE5HeA==,type:str]
+    version: 3.13.3

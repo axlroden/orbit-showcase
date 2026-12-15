@@ -2,12 +2,16 @@
 
 Layout: `deployment.yaml` (core, `zitadel start`), `setup-job.yaml` (init and setup, once per image
 or config), `login-deployment.yaml` (patched login v2, see `login-image/`). Config is `zitadel.env`.
+`message-texts-job.yaml` and `kubernetes-oidc-job.yaml` write instance and project settings through
+the API with the setup token (`setup-pat.sops.yaml`, machine user `zitadel-setup`, an instance
+owner in the `platform` organization). Nothing else reads that token; nova has its own, limited to
+managing users in its organization.
 
 ## Email footers
 
 v4.20.0 has no `Footer` text in `en`, so rendering an invite, password-reset or password-change mail
 logged `missing translation` with the whole template args map, **the one-time `Code` included**.
-A Job in the nova app writes a footer for every message type as an instance
+A Job (`message-texts-job.yaml`) writes a footer for every message type as an instance
 custom text (admin API `PUT /admin/v1/text/message/<type>/en`), and promtail drops the line as a
 second layer (`infrastructure/controllers/monitoring/promtail.yaml`). The Job is the only editor of the `en` message
 texts: every run writes default text plus footer, so a console edit is overwritten. SMS texts have
@@ -48,4 +52,4 @@ Recovery (v2 API, `$ID` = user id):
 Never paste a code or reset link into a ticket.
 
 The `kubernetes` project, its roles and the `kubectl` application are created by
-a Job in the nova app.
+a Job (`kubernetes-oidc-job.yaml`).

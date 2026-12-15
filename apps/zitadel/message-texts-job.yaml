@@ -1,0 +1,78 @@
+# zitadel-message-texts: gives every ZITADEL notification email an `en` footer.
+# v4.20.0 ships no Footer text, so rendering an invite or password-reset mail logged
+# `missing translation` with the WHOLE template args map - the one-time Code included - to the pod
+# log (and so to Loki). With a footer set the warning is not logged.
+# The texts live in ZITADEL's database (instance custom texts), so this Job writes them through the
+# admin API, which only an instance owner (IAM_OWNER) may write: it runs on the setup token (secret
+# zitadel-setup-pat), which nova does not hold. Idempotent (default text + footer, PUT). Fixed name:
+# Flux force-recreates it, so it re-runs, when this spec changes. SMS texts have no footer, so
+# verifysmsotp is not set.
+# This Job is the ONLY editor of the en message texts: each run PUTs default text + footer, so a console edit is overwritten. Edit the script or FOOTER to change the footer.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: zitadel-message-texts
+  namespace: zitadel
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: Enabled
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: zitadel-message-texts
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: set-texts
+          image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              # Sets a footer on every ZITADEL notification message (en). v4.20.0 ships none, so each rendered
+              # email logged `missing translation` with the whole template args map, one-time Code included.
+              set -eu
+              : "${ZITADEL_PAT:?}"
+              base="${ZITADEL_URL:-https://auth.example.com}/admin/v1/text"
+              footer="${FOOTER:-Acme}"
+              fail=0
+              for n in init passwordreset verifyemail verifyphone verifyemailotp domainclaimed passwordless_registration password_change invite_user; do
+                def="$(curl -fsS -m 20 -H "Authorization: Bearer $ZITADEL_PAT" "$base/default/message/$n/en")" || { echo "FAIL get default $n"; fail=1; continue; }
+                body="$(printf '%s' "$def" | jq -c --arg f "$footer" '.customText | del(.details) | .footerText = $f')"
+                if curl -fsS -m 20 -X PUT -H "Authorization: Bearer $ZITADEL_PAT" -H 'Content-Type: application/json' -d "$body" "$base/message/$n/en" >/dev/null; then
+                  echo "ok $n"
+                else
+                  echo "FAIL put $n"; fail=1
+                fi
+              done
+              exit $fail
+          env:
+            - name: ZITADEL_URL
+              value: https://auth.example.com
+            - name: FOOTER
+              value: Acme
+            - name: ZITADEL_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: zitadel-setup-pat
+                  key: ZITADEL_PAT
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

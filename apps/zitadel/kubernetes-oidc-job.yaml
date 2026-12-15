@@ -1,0 +1,105 @@
+# zitadel-kubernetes-oidc: the ZITADEL half of kubectl sign-in. Creates, idempotently, a project
+# `kubernetes` with three roles (platform-admin, operator, viewer) and a native OIDC application
+# `kubectl` (authorization code + PKCE on a loopback redirect, device code, no client secret).
+# The API server trusts the tokens this application issues (talos/patches/all/00-machine.yaml.tpl);
+# the ClusterRoles the role names land on are the unpublished rbac app. Runbook: the unpublished kubectl-oidc.md.
+#
+# ZITADEL has no groups. A project role is what a user is granted, and the roles claim of the ID
+# token (urn:zitadel:iam:org:project:roles) is what the API server maps to Kubernetes groups, as
+# `oidc:<role>`. Granting a role to a person is therefore a console action, not a commit.
+#   projectRoleCheck=true  a user with no role in this project cannot sign in to it at all.
+#   projectRoleAssertion   the roles ride in the ID token.
+# Runs on the setup token (secret zitadel-setup-pat, an instance owner that nova does not hold), so
+# every call names the organization that owns the project (ZITADEL_ORG_ID, sent as x-zitadel-orgid).
+# Without it the management API acts in the token owner's organization: it would find no
+# `kubernetes` project there and create a second one, with a client id no node trusts.
+# It never deletes anything and never edits an existing project or application, so a console change
+# survives; delete the project in the console to have this Job rebuild it.
+# The client id is public. Read it from the log, then put it in talos/topf.yaml data.oidcClientId:
+#   kubectl -n zitadel logs job/zitadel-kubernetes-oidc | grep '^client_id='
+# Fixed name: Flux force-recreates the Job, so it re-runs, when this spec changes.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: zitadel-kubernetes-oidc
+  namespace: zitadel
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: Enabled
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: zitadel-kubernetes-oidc
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: setup
+          image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              : "${ZITADEL_PAT:?}" "${ZITADEL_ORG_ID:?}"
+              base="${ZITADEL_URL:-https://auth.example.com}/management/v1"
+              api() { # api METHOD PATH JSON; prints the body, fails on any non-2xx
+                curl -fsS -m 20 -X "$1" -H "Authorization: Bearer $ZITADEL_PAT" -H "x-zitadel-orgid: $ZITADEL_ORG_ID" -H 'Content-Type: application/json' -d "$3" "$base$2"
+              }
+
+              pid="$(api POST /projects/_search '{"queries":[{"nameQuery":{"name":"kubernetes","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -r '.result[0].id // empty')"
+              if [ -z "$pid" ]; then
+                pid="$(api POST /projects '{"name":"kubernetes","projectRoleAssertion":true,"projectRoleCheck":true,"hasProjectCheck":false}' | jq -r .id)"
+                echo "created project kubernetes"
+              fi
+              [ -n "$pid" ] || { echo "FAIL no project id"; exit 1; }
+
+              have="$(api POST "/projects/$pid/roles/_search" '{}' | jq -r '.result[]?.key')"
+              for r in platform-admin:"Cluster admin (cluster-admin)" operator:"Operator (edit in app namespaces)" viewer:"Viewer (read-only, no Secrets)"; do
+                key="${r%%:*}"; name="${r#*:}"
+                if printf '%s\n' "$have" | grep -qx "$key"; then echo "role $key present"; continue; fi
+                api POST "/projects/$pid/roles" "$(jq -nc --arg k "$key" --arg n "$name" '{roleKey:$k,displayName:$n,group:"kubernetes"}')" >/dev/null
+                echo "created role $key"
+              done
+
+              cid="$(api POST "/projects/$pid/apps/_search" '{"queries":[{"nameQuery":{"name":"kubectl","method":"TEXT_QUERY_METHOD_EQUALS"}}]}' | jq -r '.result[0].oidcConfig.clientId // empty')"
+              if [ -z "$cid" ]; then
+                # Loopback redirects are what kubelogin listens on (ports 8000, then 18000).
+                body='{"name":"kubectl","redirectUris":["http://localhost:8000","http://localhost:18000"],"responseTypes":["OIDC_RESPONSE_TYPE_CODE"],"grantTypes":["OIDC_GRANT_TYPE_AUTHORIZATION_CODE","OIDC_GRANT_TYPE_DEVICE_CODE"],"appType":"OIDC_APP_TYPE_NATIVE","authMethodType":"OIDC_AUTH_METHOD_TYPE_NONE","accessTokenType":"OIDC_TOKEN_TYPE_JWT","idTokenRoleAssertion":true,"idTokenUserinfoAssertion":true,"accessTokenRoleAssertion":false}'
+                cid="$(api POST "/projects/$pid/apps/oidc" "$body" | jq -r .clientId)"
+                echo "created application kubectl"
+              fi
+              [ -n "$cid" ] || { echo "FAIL no client id"; exit 1; }
+              echo "client_id=$cid"
+              echo "project_id=$pid"
+          env:
+            - name: ZITADEL_URL
+              value: https://auth.example.com
+            # The organization that owns the `kubernetes` project, and nova's users. Moving the
+            # project to another organization means a new project, so a new client id on the nodes.
+            - name: ZITADEL_ORG_ID
+              value: "381186846119493833"
+            - name: ZITADEL_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: zitadel-setup-pat
+                  key: ZITADEL_PAT
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

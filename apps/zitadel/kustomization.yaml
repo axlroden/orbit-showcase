@@ -2,7 +2,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - secret.sops.yaml
+  - setup-pat.sops.yaml
   - setup-job.yaml
+  - message-texts-job.yaml
+  - kubernetes-oidc-job.yaml
   - deployment.yaml
   - pdb.yaml
   - service.yaml
