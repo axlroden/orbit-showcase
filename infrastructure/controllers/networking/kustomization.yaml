@@ -2,6 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - middlewares.yaml
+  - builtin-namespaces-networkpolicy.yaml
   # Traefik custom resources live here, not in infra-traefik, whose HelmRelease installs their CRDs.
   - apiserver-health.yaml
   # The NetworkPolicy enforcer. Removing this line prunes the DaemonSet and
