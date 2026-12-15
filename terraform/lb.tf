@@ -22,9 +22,8 @@ resource "cloudflare_load_balancer_monitor" "k8s_api" {
   # HTTPS to each node's Traefik (hostPort 443), which routes this Host and
   # /livez to THAT node's own apiserver over loopback
   # (infrastructure/controllers/networking/apiserver-health.yaml), so :6443 does
-  # not need Cloudflare's ranges to reach it. Those ranges stay in
-  # each node's ingress-admin-apis until this monitor reads healthy for every
-  # origin; they are then removed one node at a time. allow_insecure: the probe
+  # not need Cloudflare's ranges to reach it, and no node's
+  # ingress-admin-apis admits them. allow_insecure: the probe
   # targets a node IP, so Traefik answers with its default certificate.
   # Anonymous apiserver auth is off, so the apiserver itself answers 401 with
   # "Unauthorized" in the body; Traefik's 404/502 pages cannot produce that, so it

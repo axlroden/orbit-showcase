@@ -80,8 +80,8 @@ ingress:
   - subnet: 0.0.0.0/0
   - subnet: ::/0
 ---
-# STAGE 2b: Kubernetes API only from the nodes, KubeSpan, pods,
-# the staff WireGuard tunnels and Cloudflare.
+# STAGE 2b: Kubernetes API only from the nodes, KubeSpan, pods and
+# the staff WireGuard tunnels.
 #   pods 10.244.0.0/16: every in-cluster client (Flux, controllers, runners)
 #     reaches the API via the kubernetes Service, which DNATs to a node IP:6443;
 #     from another node the source is flannel's 10.244.N.0. Dropping this row
@@ -89,17 +89,12 @@ ingress:
 #   10.16.0.0/24 wg1 (node-2), 10.16.1.0/24 wg3 (node-4): admin
 #     kubectl, e.g. `--server https://10.16.0.1:6443` (the apiserver cert
 #     covers 10.16.0.1).
-#   Cloudflare's published v4 ranges (https://www.cloudflare.com/ips-v4,
-#     fetched 2026-11-21): the k8s.example.com LB monitor connected to 6443
-#     from them until ticket moved it to HTTPS /livez through Traefik on 443
-#     (terraform/lb.tf). Once that monitor reads healthy for every origin, remove
-#     these rows one node at a time (--mode try first, cluster-health after each).
-#     Until then re-check the list when Cloudflare changes it;
-#     a missing range only makes the monitor flap, it does not cut admin access.
-#     This does NOT make 6443 private: 104.24.0.0/14 carries Cloudflare WARP
-#     (the free 1.1.1.1 app) egress and Workers connect() leaves from Cloudflare
-#     space, so anyone can still reach the apiserver's TLS and pre-auth surface.
-#     Closing that is the node-by-node step above.
+#   Cloudflare's ranges are deliberately absent. The k8s.example.com
+#     LB monitor reaches each node's apiserver through its Traefik on 443
+#     (HTTPS /livez, terraform/lb.tf), never on 6443. Those ranges carry
+#     Cloudflare WARP (the free 1.1.1.1 app) and Workers connect() egress, so
+#     admitting them let anyone reach the apiserver's TLS and pre-auth surface.
+#     A failing monitor is fixed on the 443 path, not by re-admitting them here.
 # A new node (4th node, or a rebuild on a new IP): add its IP here AND in
 # ingress-talos-api on every node BEFORE it joins, or its kubelet and join
 # traffic to the other nodes' 6443 is dropped.
@@ -120,21 +115,6 @@ ingress:
   - subnet: 10.244.0.0/16
   - subnet: 10.16.0.0/24
   - subnet: 10.16.1.0/24
-  - subnet: 173.245.48.0/20
-  - subnet: 103.21.244.0/22
-  - subnet: 103.22.200.0/22
-  - subnet: 103.31.4.0/22
-  - subnet: 141.101.64.0/18
-  - subnet: 108.162.192.0/18
-  - subnet: 190.93.240.0/20
-  - subnet: 188.114.96.0/20
-  - subnet: 197.234.240.0/22
-  - subnet: 198.41.128.0/17
-  - subnet: 162.158.0.0/15
-  - subnet: 104.16.0.0/13
-  - subnet: 104.24.0.0/14
-  - subnet: 172.64.0.0/13
-  - subnet: 131.0.72.0/22
 ---
 # STAGE 2a: Talos API (apid) only from the three nodes, KubeSpan and
 # the wg1 admin tunnel (10.16.0.0/24, UDP 51821, lives on THIS node only).
