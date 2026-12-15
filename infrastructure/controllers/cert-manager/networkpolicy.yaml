@@ -1,0 +1,35 @@
+# Default-deny ingress for cert-manager. Two real flows:
+#   - the kube-apiserver calling the admission webhook on :10250. The apiserver is hostNetwork, so it
+#     arrives from the node addresses, not a pod. Both node address families are carried, as
+#     scripts/check-networkpolicy-node-ips.sh requires; a call to a webhook on another node arrives from
+#     that node's flannel.1 /32. Losing this rule makes every Certificate/Issuer write fail admission.
+#   - VictoriaMetrics scraping the controller's metrics on :9402 (job cert-manager).
+# The cainjector and controller only make outbound calls. Egress stays open (ACME, DNS-01, the apiserver).
+# Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: cert-manager
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports:
+        - protocol: TCP
+          port: 10250
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9402
