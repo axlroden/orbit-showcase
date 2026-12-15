@@ -1,7 +1,7 @@
 # Default-deny ingress and egress for the built-in namespaces that run no workloads of their own: default
 # (only the kubernetes Service, backed by the hostNetwork apiserver), kube-public and kube-node-lease
-# (objects only). kube-system is not here: CoreDNS and metrics-server take traffic, so its ingress policy has
-# an allow-list (kube-system-networkpolicy.yaml), and its egress flows are still to derive.
+# (objects only). kube-system is not here: CoreDNS and metrics-server take traffic and make calls, so its ingress
+# and egress policies have allow-lists (kube-system-networkpolicy.yaml).
 # These select no pod today; they make a pod someone schedules into one of them start closed, both ways.
 # A debug pod started with a bare `kubectl run` lands in default and can reach nothing, not even DNS: run
 # it in a throwaway namespace instead.

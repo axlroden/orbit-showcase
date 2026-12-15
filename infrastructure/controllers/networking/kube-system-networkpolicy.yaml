@@ -11,7 +11,7 @@
 #     the unpublished check-networkpolicy-node-ips.sh requires, because an apiserver on another node arrives from that
 #     node's flannel.1 /32.
 # CoreDNS's 8080 and 8181 probes come from the pod's own node, which kube-router admits before any policy.
-# Egress stays open (upstream resolvers, the kubelets).
+# Default-deny egress and its allowances (upstream resolvers, the kubelets) follow, at the end.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,3 +44,81 @@ spec:
       ports:
         - protocol: TCP
           port: 10250
+---
+# Default-deny egress for kube-system's pod-networked pods: DNS and the apiserver, which policy sees after DNAT as
+# the node addresses on 6443 (CoreDNS's kubernetes plugin, metrics-server). The two policies after it add CoreDNS's
+# upstream resolvers and metrics-server's kubelets.
+# If CoreDNS loses its upstreams, Flux cannot resolve GitHub and so cannot fetch a revert of this file. Then:
+# `flux suspend kustomization infra-networking`, `kubectl -n kube-system delete networkpolicy default-deny-egress
+# coredns-egress metrics-server-egress`, merge the revert, run `flux reconcile source git flux-system` until it
+# reports the revert's revision, and only then `flux resume kustomization infra-networking`. Resuming before that
+# fetch reapplies the three policies from the old revision.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: kube-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+---
+# CoreDNS (coredns and coredns-offhub) forwards to 1.1.1.1, then 9.9.9.9, then Talos's host resolver
+# (169.254.116.108, its dnsPolicy Default resolv.conf), in that order (coredns/configmap.yaml). A resolver added
+# there needs adding here too, as well as to the netcup firewall rules that comment names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coredns-egress
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      k8s-app: kube-dns
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 1.1.1.1/32 }
+        - ipBlock: { cidr: 9.9.9.9/32 }
+        - ipBlock: { cidr: 169.254.116.108/32 }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# metrics-server scrapes each node's kubelet on 10250 at the node address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-server-egress
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: metrics-server
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 10250 }

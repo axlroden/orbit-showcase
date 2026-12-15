@@ -39,12 +39,14 @@ data:
         # 1.1.1.1, 8.8.8.8 and 9.9.9.9 in the same period. Public resolvers go
         # first, in order, so a lookup rarely meets the lossy hop; the host
         # resolver stays last as the fallback, and a timeout moves a query to
-        # the next upstream instead of failing it. No NetworkPolicy limits
-        # CoreDNS egress. The netcup ingress filter does not track UDP return
-        # state, so its v3 rulesets (the unpublished netcup-firewall-rules.json) admit
-        # DNS replies only from the resolvers listed there: 1.1.1.1 and
-        # 9.9.9.9 are, 8.8.8.8 is not, so it is not an upstream here. Add a
-        # resolver here only after adding it to those rules.
+        # the next upstream instead of failing it. The netcup ingress filter
+        # does not track UDP return state, so its v3 rulesets
+        # (the unpublished netcup-firewall-rules.json) admit DNS replies only from the
+        # resolvers listed there: 1.1.1.1 and 9.9.9.9 are, 8.8.8.8 is not, so
+        # it is not an upstream here. Add a resolver here only after adding it
+        # to those rules and to coredns-egress, the NetworkPolicy that allows
+        # exactly these upstreams
+        # (networking/kube-system-networkpolicy.yaml).
         forward . 1.1.1.1 9.9.9.9 /etc/resolv.conf {
            policy sequential
            max_concurrent 1000
