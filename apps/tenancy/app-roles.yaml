@@ -1,0 +1,31 @@
+# Roles an app's own pods are bound to. The app ships the RoleBinding; the Role
+# lives here so it exists before the app applies. An app account holds no bind,
+# so the API server accepts its RoleBinding only after reading the Role and
+# finding every rule in flux-tenant-reconciler; kustomize-controller dry-runs
+# every object before it applies any, so a Role shipped beside its RoleBinding
+# does not exist yet in an empty namespace and the app never applies. Rules stay
+# within flux-tenant-reconciler for the same reason. The unpublished flux-tenancy check
+# (ORB-TEN-08) checks both.
+---
+# Lets the zitadel pods' wait-for-setup init container read their own pod, the setup Job, and the
+# revision of their ReplicaSet and of the Deployment, nothing else (apps/zitadel/setup-job.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zitadel-wait-for-setup
+  namespace: zitadel
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    resourceNames: [zitadel-setup]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [zitadel]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get]

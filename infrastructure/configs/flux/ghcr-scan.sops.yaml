@@ -5,19 +5,19 @@ metadata:
     namespace: flux-system
 type: kubernetes.io/dockerconfigjson
 stringData:
-    .dockerconfigjson: ENC[AES256_GCM,data:228=,iv:qm+JcTBTf8jNxfzFUsK2ws4SU3a+o+GV78Mb94CJfa8=,tag:zYTh97g/VbZiucLDtu+32w==,type:str]
+    .dockerconfigjson: ENC[AES256_GCM,data:5m8=,iv:HvAGIF4bdWNNpCa6t3S7p/n1W3bEJGwny8N+RzveAN0=,tag:3RPBHvRwDKsDoKEsVDT9Qw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBvQlZma2REbmJrMXJZTy95
-            bWUwaDc4OTVwb0NDcTRXdTFBR2tMYVI2UW1RCkRBQTYydUNQMG5WczM0WHErTHV2
-            a1VyTFU5ZWtxQUNEaTU5a2ZNKzJBRG8KLS0tIHlkNm1vRE5WaktYMUEwUU9qL1FB
-            ZVNSNGJTam9RdEt3Ny9GcE80eVl6SjQKO17CcduCtRsE4ZJEy2GDOPkAsbTVkFCo
-            OPxUSsXGwPYqJy4CCgxMqcrkb0CvlgqI+x4DUR6m70pkNPckPjxkVA==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBpeFFFZ043dC9TWWZ4OVdz
+            cjZJYml6YVlmNVE1Nyt1T20zclFtTE5ZeWpFClpVQjRDeGFhbnVUTW9rTWdMbVd1
+            RmZ6WElMMTNZYkg4c1EvemJpL0tBK3cKLS0tIHU3UENjZlhUazBYMGYzMGdmQ1ZL
+            dDJINkpVblJLdmxJa01PaE94eVBDWm8KEossICavZEWRXMdnaYecprFUtsSye9lB
+            bLfH3q1lzDlsnp9BQ3hQmEmWbEeYkIQGiGDxLFvDUpMYzc1ZxVnUvA==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T06:27:17Z"
-    mac: ENC[AES256_GCM,data:dHZejiuvtsfu/2x4kZVl1OHwcVjhwnNTF7C3sgjVT1yhwnsJKLBrcm2zzxAUGQeYgT/UWy+VFo6jWxIN23SOKtD7ovdSGlFsGZrmfK7tBZ3Sq0O7Uo8lf1WlOEw+JZmBpU7oD4BOo0x/stB2pD8eutmIwjINXGw1ehaqS6HjC+I=,iv:DFDNoCKF462rbqRnfJk54Kgw52jc9KMHf1CZVjYjd+8=,tag:I8VWylUPB032qYB5SpYBIg==,type:str]
+    lastmodified: "2026-12-15T06:31:31Z"
+    mac: ENC[AES256_GCM,data:c74dkZ8UKS9/LZh659W2wofsrDPCUFKt1tLrVUKz0G11KlFxdAcTidAs3OZinr9mnfVrxfyxs5wbE/rg9hFg8Lb/gsH5gT26J3VoiGwXM1AQ3rAnwNRTR/mpuC5cQwBMsXgUurYytUvuYRBInOWAR0c7WL8UN5hLu7FUdpRghvk=,iv:UrJ5Q3RYcES99xD5rBvAhDwTlFqSdCNG+GkRLNLbXNs=,tag:PuivM0tGnTwzcr+8u5xn4g==,type:str]
     version: 3.13.3

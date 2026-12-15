@@ -86,27 +86,8 @@ metadata:
   name: zitadel
   namespace: zitadel
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: zitadel-wait-for-setup
-  namespace: zitadel
-rules:
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [get]
-  - apiGroups: [batch]
-    resources: [jobs]
-    resourceNames: [zitadel-setup]
-    verbs: [get]
-  - apiGroups: [apps]
-    resources: [deployments]
-    resourceNames: [zitadel]
-    verbs: [get]
-  - apiGroups: [apps]
-    resources: [replicasets]
-    verbs: [get]
----
+# Its Role is in apps/tenancy/app-roles.yaml, which applies first: the app's reconciler
+# account cannot bind a Role that does not exist yet.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:

@@ -2,10 +2,11 @@
 # inside the namespaces named in rolebindings.yaml. Resources are the kinds the
 # app trees render today (kubectl kustomize over apps/); a new kind is a
 # reviewed edit here, not a silent grant. No escalate, bind, impersonate or
-# deletecollection, and nothing cluster-scoped. A Role an app ships may grant only
-# what this role holds (Kubernetes refuses to create a Role or RoleBinding that
-# grants more), so a kind an app's own Roles name belongs here too: endpointslices
-# is for dnsfilter's dnsdist-serving-check. The unpublished flux-tenancy check checks it.
+# deletecollection, and nothing cluster-scoped. A Role an app binds
+# (app-roles.yaml) may grant only what this role holds (Kubernetes refuses a Role
+# or RoleBinding that grants more), so a kind those Roles name belongs here too:
+# endpointslices is for dnsfilter's dnsdist-serving-check.
+# The unpublished flux-tenancy check checks it.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

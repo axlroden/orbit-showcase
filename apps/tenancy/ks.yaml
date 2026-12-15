@@ -2,7 +2,9 @@
 # namespaces they bind into. Applied by the cluster reconciler; every app
 # Kustomization depends on it, so a binding exists before the app that needs it.
 # It also carries the platform's bindings into app namespaces (secret-pairing,
-# wg-hub-admin-guard): infrastructure applies before these namespaces exist.
+# wg-hub-admin-guard): infrastructure applies before these namespaces exist. And
+# it declares the Roles apps bind their own pods to (app-roles.yaml): an app
+# account has no bind, so the Role must exist before the app's RoleBinding.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
