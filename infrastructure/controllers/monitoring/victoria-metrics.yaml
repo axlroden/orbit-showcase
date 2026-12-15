@@ -48,6 +48,8 @@ spec:
         config:
           global:
             scrape_interval: 30s
+          # Egress is default-deny: a target on a port not yet in victoria-metrics-egress, or a blackbox target
+          # blackbox-exporter-egress does not reach, needs that policy widened too (networkpolicy.yaml).
           scrape_configs:
             - job_name: cadvisor
               scheme: https

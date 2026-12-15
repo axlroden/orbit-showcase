@@ -18,7 +18,7 @@
 # and meridian-fleet-stuck-check (Loki), retry inside the pod. A new Job that calls one of them first thing needs the
 # same, or it fails every run.
 # Kubelet probes come from the pod's own node, which kube-router admits before any policy. node-exporter is
-# hostNetwork and not governed. Egress stays open (every scrape target, Slack, Mailgun, Better Stack, S3).
+# hostNetwork and not governed. Default-deny egress and each workload's destinations follow, at the end.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -80,3 +80,295 @@ spec:
           port: 5515
         - protocol: TCP
           port: 5515
+---
+# Default-deny egress. Every pod keeps DNS, the rest of this namespace (the ingress rules above choose the ports) and
+# the apiserver, which policy sees after DNAT as the node addresses on 6443: VictoriaMetrics' service discovery,
+# kube-state-metrics, promtail, Grafana's and Loki's sidecars and the check Jobs all call it. Each workload's outside
+# destinations follow; kube-state-metrics, promtail, vmalert, gateway-syslog and reloader-staleness-check need
+# nothing more. node-exporter is hostNetwork and not governed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: {} # intra-namespace
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+---
+# VictoriaMetrics scrapes every namespace (victoria-metrics.yaml scrape_configs), so the pod-network rule names the
+# scrape ports rather than the namespaces: garage 3903, ARC listeners, Flux and nova-api 8080, helpdesk-agent 9090,
+# dnsdist 9102, CoreDNS 9153, the CloudNativePG exporters 9187, cert-manager 9402 and li-collector 9464. A new
+# scrape job on another port needs its port here. The node addresses carry the hostNetwork targets: the kubelet and
+# cAdvisor (10250), node-exporter (9100), Traefik's metrics (9101), kube-router (20245) and wg-hub-agent (9586 on
+# the hubs, 9587 on every node).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-metrics-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-metrics-single
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - { protocol: TCP, port: 3903 }
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 9090 }
+        - { protocol: TCP, port: 9102 }
+        - { protocol: TCP, port: 9153 }
+        - { protocol: TCP, port: 9187 }
+        - { protocol: TCP, port: 9402 }
+        - { protocol: TCP, port: 9464 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 10250 }
+        - { protocol: TCP, port: 9100 }
+        - { protocol: TCP, port: 9101 }
+        - { protocol: TCP, port: 20245 }
+        - { protocol: TCP, port: 9586 }
+        - { protocol: TCP, port: 9587 }
+---
+# blackbox-exporter probes nova-api, beacon and GlitchTip inside the cluster, and from outside glitchtip.example.com
+# (the nodes' 443), git.example.org (443) and the Ruckus vSZ controller's address on 8443 (victoria-metrics.yaml,
+# the blackbox-* jobs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: blackbox-exporter-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app: blackbox-exporter
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nova
+          podSelector:
+            matchLabels:
+              app: nova-api
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: beacon
+          podSelector:
+            matchLabels:
+              app: beacon
+      ports:
+        - { protocol: TCP, port: 3000 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: glitchtip
+          podSelector:
+            matchLabels:
+              app: glitchtip
+      ports:
+        - { protocol: TCP, port: 8000 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.11/32 }
+      ports:
+        - { protocol: TCP, port: 8443 }
+---
+# The Jobs that read nova's inventory from nova-api: the gateway and fleet checks
+# (infrastructure/configs/checks/gateway-contact-stale.yaml, meridian-fleet-stuck.yaml) and mktxp-refresh, which
+# writes mktxp's target list (mktxp.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nova-api-callers-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [gateway-contact-check, meridian-fleet-stuck-check, mktxp-refresh]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nova
+          podSelector:
+            matchLabels:
+              app: nova-api
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# mktxp reads each MikroTik gateway's RouterOS API (8728, or 8729 over TLS) on its tunnel address: hub 1's boxes are
+# 10.15.0.0/24 and hub 2's 10.15.1.0/24 (nova's mikrotik-targets list hands out wg_ip).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mktxp-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app: mktxp
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 10.15.0.0/23 }
+      ports:
+        - { protocol: TCP, port: 8728 }
+        - { protocol: TCP, port: 8729 }
+---
+# Public HTTPS: Alertmanager's Slack and Better Stack heartbeat webhooks (alertmanager.yaml), ci-watch's GitHub API and
+# the Netcup server control panel API (infrastructure/configs/checks/netcup-auto-rollback-watch.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: public-https-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [alertmanager, ci-watch, netcup-auto-rollback-watch]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# Mailgun's SMTP on 2525 (smtp.eu.mailgun.org, alertmanager.yaml), for Alertmanager and the probe that checks its
+# credentials (alertmanager-smtp-probe.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smtp-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [alertmanager, alertmanager-smtp-probe]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 2525 }
+---
+# Grafana signs users in against auth.example.com (grafana.yaml; the nodes' 443, inside the public rule) and checks
+# grafana.com for updates.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# grafana-proxy (oauth2-proxy) talks to its identity provider, auth.example.com, which resolves to the nodes' 443.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-proxy-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app: grafana-proxy
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# Loki keeps its chunks in garage's S3 API on 3900 (loki.yaml; other side: garage's networkpolicy.yaml) and sends
+# Grafana Labs' anonymous usage report over public HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: garage
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: garage
+      ports:
+        - { protocol: TCP, port: 3900 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }

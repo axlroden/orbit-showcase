@@ -151,6 +151,9 @@ spec:
       # 6h = JobFailed's window in vmalert.yaml, so a failed Job is deleted only once its alert stops caring.
       ttlSecondsAfterFinished: 21600
       template:
+        metadata:
+          labels:
+            app: mktxp-refresh # selected by nova-api-callers-egress (networkpolicy.yaml)
         spec:
           serviceAccountName: mktxp-refresh
           restartPolicy: OnFailure
