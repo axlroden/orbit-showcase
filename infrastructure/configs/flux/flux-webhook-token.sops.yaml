@@ -4,19 +4,19 @@ metadata:
     name: flux-webhook-token
     namespace: flux-system
 stringData:
-    token: ENC[AES256_GCM,data:Jn7Zfu7VejMjOA==,iv:an0bsamqosqzfZErkcUMBvOtO6s6QOOz6z+gzSzBYRM=,tag:ePlqbqKcT4mibABFtmEfDQ==,type:str]
+    token: ENC[AES256_GCM,data:6sL/3Ybt4txkzQ==,iv:9BO1o+YPuWMn2qqaGfIK9yv2gzghPGbLU/EJUd2ng5c=,tag:6r5hUdA8DdU36DVfZMuVQg==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAwUU5rVGhiVE1jR29xV0Q0
-            eEIxUEVPQTRDUCtyQnJMVXAvTXVvN2FlTWtJCmVITThTejAwQVhZZUMyOENucmYx
-            YWZZeFoxbjQ5L0dSY2Y2Tm1aaG1yVWsKLS0tIEpCdWJHbUcrSVBCVy9Dc2VKem9n
-            dGJ3aGtuOU9vTXIva2NKbXhmenRaRnMK8aGg/9nx6Ol62ysPO067I+I4ENq9/Xf/
-            IbLKx8bqDBPqyHikwyAcOyP1cfdM7b3fL0M5BZpi2qwd1DKYL2NAsg==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBhUXVRTEhjR3E2ckpENUFq
+            d2NEWWZDd0VuZ05uT0RRM2dwUFJ0Ti9jUEFVClpJQTVuMFlLb1FhMWVSM1ZPdzFZ
+            RlgwcFlvNWswOFoxU3Z1RkdmMldZU0EKLS0tIDI2YjJKU1FGbjBEcWFxTldoM2Ux
+            eVJKdXpISWNBb1Z5MmRGRWpiQUlBQU0K3jvTeHKUxvgNBR66VOZkLtHjNJghKsMg
+            YVpIMzSl4wqxmeX8iIS9KX3UMBP05MpQzmBqSiZC4vO6pRkc+OOecQ==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T01:47:52Z"
-    mac: ENC[AES256_GCM,data:IFHQJELZIONUSoh1yHc56L/4B1OexeJBJWTbcKw8vj8MofIqednz4j5oI8MPfZcTK/H/cm3lQOZMkppyRpWrCkboHHp0aqiIQjVuB6RbQLgYY3pvKcRykWknOUfbjOVzvrKxHDsYdG4nZLOt+Os32yWJ05aMSt8i8NEOs69qmR4=,iv:Thrg9JhkZwc7QehfhzjB7oT9GE5ZxT0foSZBh8BVAVc=,tag:MzFq24V4Zk0gTUBYz9ucWA==,type:str]
+    lastmodified: "2026-12-15T01:51:51Z"
+    mac: ENC[AES256_GCM,data:2/EWvgRjhKgrQEGtDVaKfGLNRVuaX4uQxofgJ2Rr1kflM5ylr5ZNmjiCYFnlT2RGPg24OgYxmDj3UZ766SgTv18CV913+cQ9BBRrw/j9QIWoDWP5HjHTcunx5TNv6z/JQu/oTdsSjxDx3s/2Kuadhe9R93y2jxr4BGIeBVmoCiY=,iv:W3wvIvWLUKuPI9jzdZ8qYqxCmYzbWHD0bZqaIzqLODQ=,tag:szAKYmwbzd9UsvQJ/fi8eg==,type:str]
     version: 3.13.3

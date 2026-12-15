@@ -13,12 +13,6 @@
 #   reconciler-ks-parent
 #                       the parents that only render other Flux objects into
 #                       flux-system: one Role, nothing else.
-#   reconciler-sources  named by no Kustomization any more. Kept for one change:
-#                       deleting the infra-sources Kustomization prunes the old
-#                       flux-system chart sources AS this account, and
-#                       kustomize-controller skips that prune (leaving them
-#                       orphaned) when the account is already gone. Delete it
-#                       with the helm-controller flags change.
 #   reconciler-<app>    per app, in apps/tenancy and apps/actions-runners/base.
 #   helm-reconciler     helm-controller's identities, in helm-reconcilers.yaml.
 apiVersion: v1
@@ -52,12 +46,6 @@ metadata:
   name: reconciler-ks-parent
   namespace: flux-system
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: reconciler-sources
-  namespace: flux-system
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -80,28 +68,4 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: reconciler-ks-parent
-    namespace: flux-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: reconciler-sources
-  namespace: flux-system
-rules:
-  - apiGroups: [source.toolkit.fluxcd.io]
-    resources: [helmrepositories, ocirepositories]
-    verbs: [get, list, watch, create, update, patch, delete]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: reconciler-sources
-  namespace: flux-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: reconciler-sources
-subjects:
-  - kind: ServiceAccount
-    name: reconciler-sources
     namespace: flux-system
