@@ -1,0 +1,56 @@
+# Default-deny egress for kyverno. Ingress has no policy yet: the apiserver's webhook calls arrive from the
+# node addresses through kube-router, a flow still to derive (KNOWN_GAPS in
+# the unpublished netpol-default-deny check).
+# Every pod reaches the apiserver, which policy sees after DNAT as the node addresses on 6443, and CoreDNS.
+# The reports controller and the chart's hook Jobs need nothing more.
+# Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: kyverno
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# The admission controller verifies image signatures (policies/supply-chain/verify-orbit-image-signatures.yaml):
+# it reads the image and its signature from ghcr.io, checks the transparency log at rekor.sigstore.dev and
+# loads the Sigstore trust root from its CDN, all over HTTPS at addresses none of them publishes as stable.
+# The rule scopes the port to the public internet for the admission controller's pods only. The policy runs in
+# Audit, so a lookup this rule blocked would show as errors in its policy reports, never as a refused Pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: admission-controller-egress
+  namespace: kyverno
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
