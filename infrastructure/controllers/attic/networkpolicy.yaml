@@ -4,7 +4,7 @@
 #   - builder: the nightly cache push uses ATTIC_ENDPOINT=http://attic.attic.svc.cluster.local:8080
 #     (infrastructure/controllers/builder/config.yaml).
 # Traefik is hostNetwork, so the ipBlock group admits it; both node address families are needed
-# (infrastructure/configs/checks/networkpolicy-node-podnet-ips.txt). Egress stays open (Garage S3).
+# (infrastructure/configs/checks/networkpolicy-node-podnet-ips.txt). Default-deny egress is the second policy.
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -36,3 +36,33 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+---
+# atticd keeps its database in SQLite on its own volume, so its outbound flows are CoreDNS and its chunk
+# store, https://s3.example.com (server.toml). That name resolves to the node addresses, where hostNetwork
+# Traefik answers on 443 and routes to Garage.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: attic
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 443 }

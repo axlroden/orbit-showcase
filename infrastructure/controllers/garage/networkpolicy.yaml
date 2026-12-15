@@ -4,7 +4,7 @@
 #   - nova: CNPG WAL archiving and base backups (3900);
 #   - monitoring: loki chunks (3900), garage admin metrics scrape (3903);
 #   - intra-namespace: offsite-backup CronJob and garage-configure Job.
-# Add any new direct consumer here. Ingress-only; egress open.
+# Add any new direct consumer here. Default-deny egress is further down.
 #
 # The traefik namespaceSelector alone cannot match (Traefik is hostNetwork), so
 # the ipBlock rule carries BOTH node address families: WAN /32s and each node's
@@ -52,3 +52,62 @@ spec:
           port: 3900
         - protocol: TCP
           port: 3903
+---
+# Outbound for every pod in the namespace:
+#   - CoreDNS: the configure Job and the off-site backup name garage's Services, and the backup the
+#     B2 and R2 endpoints;
+#   - the namespace itself: the configure Job drives garage over its admin API (3903) and RPC (3901),
+#     and the backup and the credential check read the S3 API (3900);
+#   - the apiserver, which policy sees after DNAT as the node addresses on 6443: garage-0 registers
+#     itself through Kubernetes discovery (the GarageNode resources in the chart's ClusterRole).
+# garage-0 holds every bucket, so it gets no route to the internet; only offsite-backup does, below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: garage
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: {}
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+---
+# The nightly off-site backup (infrastructure/configs/backups/offsite-backup.yaml) syncs to Backblaze B2
+# and reads terraform state from Cloudflare R2, both over HTTPS at addresses neither publishes as stable,
+# so the rule scopes the port to the public internet, for that Job's pods only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: offsite-backup-egress
+  namespace: garage
+spec:
+  podSelector:
+    matchLabels:
+      app: offsite-backup
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
