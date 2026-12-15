@@ -1,0 +1,14 @@
+# kustomize-controller refuses cross-namespace references and impersonates an
+# unprivileged ServiceAccount unless a Kustomization names its own. JSON6902
+# against the generated gotk-components.yaml, which `flux bootstrap` rewrites:
+# keep this file out of that regeneration.
+#
+# ORB-TEN-03 asserts that every Kustomization names its account, so the default
+# only ever refuses one that forgets it. helm-controller has its own patch in
+# kustomization.yaml (ADR 0013).
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --no-cross-namespace-refs=true
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --default-service-account=reconciler-default

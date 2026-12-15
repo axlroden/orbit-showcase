@@ -6,10 +6,8 @@
 #                       and actions-runners-base, which install CRDs, ClusterRoles
 #                       and Namespaces.
 #   reconciler-default  no permissions at all. Named by kustomize-controller's
-#                       --default-service-account once that flag ships (a second
-#                       change, after every Kustomization is Ready under its own
-#                       account), so a Kustomization that forgets serviceAccountName
-#                       fails closed instead of running as admin.
+#                       --default-service-account, so a Kustomization that forgets
+#                       serviceAccountName fails closed instead of running as admin.
 #   reconciler-ks-parent
 #                       the parents that only render other Flux objects into
 #                       flux-system: one Role, nothing else.

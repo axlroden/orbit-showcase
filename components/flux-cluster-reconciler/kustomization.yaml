@@ -3,8 +3,8 @@
 # namespaced role can cover, so they reconcile as the cluster reconciler
 # (clusters/prod/flux-system/rbac.yaml). Included by the two infrastructure
 # parents only: an app Kustomization names its own tenant ServiceAccount in its
-# ks.yaml, and one that names none will get the unprivileged default once
-# kustomize-controller's --default-service-account ships.
+# ks.yaml, and one that names none gets the unprivileged default
+# (--default-service-account on kustomize-controller).
 #
 # Applied at kustomize build time like components/flux-defaults, so a local
 # `kustomize build` renders what Flux applies.
