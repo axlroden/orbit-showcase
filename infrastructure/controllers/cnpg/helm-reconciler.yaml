@@ -1,0 +1,9 @@
+# The account helm-controller installs this directory's chart as
+# (spec.serviceAccountName). Its binding, and the policy that lets no Pod
+# or token use it, are in clusters/prod/flux-system/helm-reconcilers.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: cnpg-system
+automountServiceAccountToken: false

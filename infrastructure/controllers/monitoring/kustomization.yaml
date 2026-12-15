@@ -4,6 +4,8 @@ components:
   - ../../../components/helmrelease-defaults
 resources:
   - namespace.yaml
+  - chart-sources.yaml
+  - helm-reconciler.yaml
   - victoria-metrics.yaml
   - vm-remote-write.yaml
   - mktxp-secret.sops.yaml

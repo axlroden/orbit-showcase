@@ -31,8 +31,10 @@ spec:
     # Kustomization events carry reconcile, prune and SOPS decrypt failures.
     - kind: Kustomization
       name: "*"
-    # Image scan, policy and push failures, and the OCI chart sources. All in
-    # flux-system, the Alert's own namespace, which is the default.
+    # Image scan, policy and push failures, and OCIRepositories in flux-system
+    # (production has none since the chart sources moved beside their releases;
+    # tests/platform/flux-alert-sources also reads the demo tree, whose sources
+    # are there). All in flux-system, the Alert's own namespace, the default.
     - { kind: ImageRepository, name: "*" }
     - { kind: ImagePolicy, name: "*" }
     - { kind: ImageUpdateAutomation, name: "*" }
@@ -73,3 +75,29 @@ spec:
     - { kind: HelmRelease, name: "*", namespace: reloader }
     - { kind: HelmRelease, name: "*", namespace: traefik }
     - { kind: HelmRelease, name: "*", namespace: unifi-os }
+    # The OCI chart sources sit beside their HelmReleases, so the same rule
+    # applies: one entry per namespace that holds one.
+    - { kind: OCIRepository, name: "*", namespace: actions-runner-system }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-almanac }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-almanac-image }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-beacon }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-beacon-image }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-comet }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-comet-image }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-liftoff }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-liftoff-image }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-meridian }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-meridian-docker }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-meridian-nix }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-nova }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-nova-gate }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-nova-image }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-orbit }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-orbit-docker }
+    - { kind: OCIRepository, name: "*", namespace: actions-runners-orbit-image }
+    - { kind: OCIRepository, name: "*", namespace: cert-manager }
+    - { kind: OCIRepository, name: "*", namespace: cnpg-system }
+    - { kind: OCIRepository, name: "*", namespace: kyverno }
+    - { kind: OCIRepository, name: "*", namespace: monitoring }
+    - { kind: OCIRepository, name: "*", namespace: reloader }
+    - { kind: OCIRepository, name: "*", namespace: traefik }

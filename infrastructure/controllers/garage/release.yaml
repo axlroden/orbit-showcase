@@ -25,6 +25,7 @@ metadata:
     backup.example.com/offsite.attic: none
     backup.example.com/offsite-reason.attic: Nix binary cache, every object rebuildable from source
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   timeout: 10m
   # The post-install configure Job would hang a waiting release.
@@ -139,7 +140,6 @@ spec:
       sourceRef:
         kind: HelmRepository
         name: garage-helm
-        namespace: flux-system
   values:
     garage:
       # Credentials come from the SOPS garage-credentials secret.

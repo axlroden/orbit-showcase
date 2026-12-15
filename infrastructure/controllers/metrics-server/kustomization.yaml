@@ -3,4 +3,6 @@ kind: Kustomization
 components:
   - ../../../components/helmrelease-defaults
 resources:
+  - chart-source.yaml
+  - helm-reconciler.yaml
   - release.yaml

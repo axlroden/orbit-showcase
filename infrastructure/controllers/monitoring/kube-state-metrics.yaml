@@ -4,11 +4,11 @@ metadata:
   name: kube-state-metrics
   namespace: monitoring
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   chartRef:
     kind: OCIRepository
     name: kube-state-metrics
-    namespace: flux-system
   values:
     # at cpu 10m KSM was CPU-starved on a busy node (node-4,
     # 64% CPU, PSI some avg10 ~20%). Its /livez handler calls the API server

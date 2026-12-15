@@ -4,11 +4,11 @@ metadata:
   name: cloudnative-pg
   namespace: cnpg-system
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   chartRef:
     kind: OCIRepository
     name: cloudnative-pg
-    namespace: flux-system
   values:
     # Two operators on different nodes: the chart always passes --leader-elect
     # (lease db9c8771.cnpg.io), so the standby takes over within the lease

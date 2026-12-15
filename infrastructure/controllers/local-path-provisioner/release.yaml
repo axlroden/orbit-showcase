@@ -4,6 +4,7 @@ metadata:
   name: local-path-provisioner
   namespace: local-path-storage
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   chart:
     spec:
@@ -12,7 +13,6 @@ spec:
       sourceRef:
         kind: HelmRepository
         name: containeroo
-        namespace: flux-system
   values:
     # Default StorageClass for the cluster. PV data lives on the node's writable
     # Talos path (matches the kubelet extraMount in the machine config).

@@ -1,0 +1,54 @@
+# helm-controller's accounts in the app namespaces that hold a HelmRelease.
+# keep and unifi-os install namespaced charts only, so their account gets the
+# same tenant role as the app: a chart there can do no more than the app
+# itself. diode's chart needs cluster scope; its binding is in
+# clusters/prod/flux-system/helm-reconcilers.yaml, with the policy that lets
+# no Pod or token use any of these accounts.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: diode
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: keep
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: unifi-os
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: keep
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: keep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: unifi-os
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: unifi-os

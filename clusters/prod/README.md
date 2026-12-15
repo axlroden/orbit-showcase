@@ -6,7 +6,7 @@ path `./clusters/prod`). `kustomization.yaml` lists what is applied here:
 | File | Flux Kustomizations | Renders |
 |---|---|---|
 | `flux-system/` | `flux-system` (bootstrap) | the Flux controllers and the GitRepository |
-| `infrastructure.yaml` | `infra-sources` -> `infra-controllers` -> `infra-configs` | the `ks.yaml` of every chart source, controller and config group |
+| `infrastructure.yaml` | `infra-controllers` -> `infra-configs` | the `ks.yaml` of every controller and config group |
 | `apps.yaml` | `apps` | the `ks.yaml` of every app and runner pool under `apps/` |
 | `policies.yaml` | `policies` | the admission policies in `policies/` (Kyverno, Audit) |
 | `image-automation.yaml` | - | ImageRepository / ImagePolicy / ImageUpdateAutomation |

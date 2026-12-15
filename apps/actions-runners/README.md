@@ -1,8 +1,9 @@
 # ARC GitHub App custody contract
 
 Each scale set is its own Flux Kustomization (`apps/actions-runners/<pool>/ks.yaml`)
-and its own namespace `actions-runners-<pool>`: `base/` (all namespaces, the
-HelmRepository, the cross-repo monitoring CronJobs) plus one directory per pool
+and its own namespace `actions-runners-<pool>`: `base/` (all namespaces, each
+pool's chart source and the `helm-reconciler` account its release installs as,
+the cross-repo monitoring CronJobs) plus one directory per pool
 (HelmRelease, quota, LimitRange, NetworkPolicy, GitHub App secret). They are
 isolated on purpose so a broken file in one cannot take down another.
 

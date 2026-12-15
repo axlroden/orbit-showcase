@@ -19,6 +19,7 @@ links to the files that enforce its decision.
 | [0010](0010-guards-must-be-able-to-fail.md) | Repository guards must be able to fail | Accepted |
 | [0011](0011-per-app-reconciler-accounts.md) | Per-app Flux reconciler accounts, least-privilege by default | Accepted |
 | [0012](0012-kyverno-for-admission-policy.md) | Kyverno, with CEL policies, for admission control | Accepted |
+| [0013](0013-per-namespace-helm-identities.md) | Per-namespace Helm identities and chart sources | Accepted |
 
 New records copy [template.md](template.md) and take the next number. A record
 is never rewritten once accepted: a later record supersedes it and says so.

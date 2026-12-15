@@ -108,11 +108,10 @@ flowchart TB
 flowchart LR
   pr["Pull request"] --> checks["CI: render, schema-validate,<br/>make test, plan gates"]
   checks --> merge["Merge to default branch"]
-  merge --> w1["Wave 1<br/>infra-sources"]
-  w1 --> w2["Wave 2<br/>infra-controllers"]
-  w2 --> w3["Wave 3<br/>infra-configs"]
-  w3 --> w4["Wave 4<br/>apps (each its own Kustomization)"]
-  w4 --> live["Live cluster"]
+  merge --> w1["Wave 1<br/>infra-controllers"]
+  w1 --> w2["Wave 2<br/>infra-configs"]
+  w2 --> w3["Wave 3<br/>apps (each its own Kustomization)"]
+  w3 --> live["Live cluster"]
 ```
 
 Each wave is a parent Kustomization that renders only its children's `ks.yaml`
@@ -125,8 +124,8 @@ a minute and a half.
 clusters/prod/       Flux entrypoint: bootstrap, the waves, image automation, alerts
 clusters/local/      the same platform on a laptop, reconciled by Flux from your working tree
 infrastructure/
-  sources/           every chart source (OCI and Helm repositories)
   controllers/       Traefik, cert-manager, CNPG, monitoring, runners controller, ...
+                     each beside its chart source, in the release's namespace
   configs/           cluster config that needs those CRDs: issuers, databases, backups, checks
 apps/                zitadel, renovate and actions-runners (shared base, one pool),
                      each with a ks.yaml
@@ -148,9 +147,9 @@ docs/adr/            decision records
    [decision record index](docs/adr/README.md): one line per choice the platform
    depends on.
 2. **The entrypoint (2 min).** Open
-   [`clusters/prod/infrastructure.yaml`](clusters/prod/infrastructure.yaml): three
+   [`clusters/prod/infrastructure.yaml`](clusters/prod/infrastructure.yaml): two
    parent Kustomizations chained by `dependsOn`, each `wait: true`. Then
-   [`clusters/prod/apps.yaml`](clusters/prod/apps.yaml).
+   [`clusters/prod/apps.yaml`](clusters/prod/apps.yaml), the third.
 3. **One app (2 min).** Open `apps/zitadel/ks.yaml`: a dozen lines, because source,
    interval, retries, prune and decryption come from
    [`components/flux-defaults`](components/flux-defaults/kustomization.yaml).

@@ -1,5 +1,6 @@
-# The same chart sources and pins as infrastructure/sources, limited to the
-# charts the demo installs. tests/platform/demo-cluster compares every pin here with
+# The same chart sources and pins as production's (each beside its release in
+# infrastructure/controllers/<controller>/), limited to the charts the demo
+# installs. tests/platform/demo-cluster compares every pin here with
 # production's, so the demo cannot quietly test a different chart version.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

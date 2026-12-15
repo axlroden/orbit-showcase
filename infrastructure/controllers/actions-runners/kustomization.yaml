@@ -4,5 +4,7 @@ components:
   - ../../../components/helmrelease-defaults
 resources:
   - namespace.yaml
+  - chart-source.yaml
+  - helm-reconciler.yaml
   - release.yaml
   - networkpolicy.yaml

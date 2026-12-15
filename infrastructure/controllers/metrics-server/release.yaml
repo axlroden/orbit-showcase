@@ -6,6 +6,7 @@ metadata:
   name: metrics-server
   namespace: kube-system
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   chart:
     spec:
@@ -14,7 +15,6 @@ spec:
       sourceRef:
         kind: HelmRepository
         name: metrics-server
-        namespace: flux-system
   values:
     tolerations:
       - {key: actions-runner, operator: Equal, value: "true", effect: NoSchedule}

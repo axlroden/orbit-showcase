@@ -1,8 +1,8 @@
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
-  name: keephq
-  namespace: flux-system
+  name: garage-helm
+  namespace: garage
 spec:
   interval: 24h
-  url: https://keephq.github.io/helm-charts
+  url: https://datahub-local.github.io/garage-helm

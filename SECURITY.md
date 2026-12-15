@@ -40,6 +40,7 @@ The decisions that matter most are written down in [docs/adr](docs/adr/README.md
 | Host exposure | Host firewall plus a guard on every `hostPort` | [0005](docs/adr/0005-hostnetwork-traefik-no-load-balancer.md) |
 | Backups | Client-side encrypted off-site dumps beside PITR archives | [0006](docs/adr/0006-cloudnativepg-barman-and-offsite-dumps.md) |
 | Flux authority | Each app Kustomization applies as its own namespaced account, not cluster-admin | [0011](docs/adr/0011-per-app-reconciler-accounts.md) |
+| Helm authority | Each HelmRelease installs as its namespace's account, from a chart source in that namespace; no Pod or token can use that account | [0013](docs/adr/0013-per-namespace-helm-identities.md) |
 | CI runners | Ephemeral, per-repo, no service-account token, egress limited | [0008](docs/adr/0008-arc-runner-pools.md) |
 | Admission | Kyverno CEL policies (non-root, capabilities, read-only filesystem, digests, host access), in Audit while violations are fixed | [0012](docs/adr/0012-kyverno-for-admission-policy.md) |
 | Supply chain | Images this repository builds are signed with cosign (keyless) with an SBOM and provenance; Actions are pinned to commit SHAs | [signature policy](policies/supply-chain/verify-orbit-image-signatures.yaml) |
@@ -56,10 +57,12 @@ Listed so you do not have to find them:
 - **Default-deny NetworkPolicy is not universal.** Most namespaces have a policy and
   most policies are ingress-only. A namespace with no policy is unrestricted.
 - **Flux controllers hold cluster-admin.** App Kustomizations apply as a per-app
-  account confined to its own namespaces, but the infrastructure Kustomizations still
-  apply as cluster-admin, HelmReleases are not yet impersonated, and a Kustomization
-  that names no account is not yet forced to an unprivileged default
-  ([ADR 0011](docs/adr/0011-per-app-reconciler-accounts.md)).
+  account confined to its own namespaces, and HelmReleases install as an account of
+  their own namespace, but the infrastructure Kustomizations and the controllers'
+  Helm accounts are still cluster-admin, and a Kustomization or HelmRelease that names
+  no account is not yet forced to an unprivileged default
+  ([ADR 0011](docs/adr/0011-per-app-reconciler-accounts.md),
+  [ADR 0013](docs/adr/0013-per-namespace-helm-identities.md)).
 - **Secret-pairing reads Secrets across namespaces** by design of the check, through
   per-namespace read bindings from the restricted `platform-checks` namespace rather
   than a cluster-wide grant.

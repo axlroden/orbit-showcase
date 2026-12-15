@@ -1,0 +1,33 @@
+# Chart sources for the app HelmReleases, one in each release's own namespace,
+# applied by the platform (apps-tenancy) and not by the app: the app account
+# (flux-tenant-reconciler) holds no source.toolkit.fluxcd.io kind, so an app can
+# change its release's values but not the repository its chart comes from. The
+# runner pools' sources are in apps/actions-runners/base for the same reason.
+# Why one per namespace: docs/adr/0013-per-namespace-helm-identities.md.
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: keephq
+  namespace: keep
+spec:
+  interval: 24h
+  url: https://keephq.github.io/helm-charts
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: netboxlabs-diode
+  namespace: diode
+spec:
+  interval: 24h
+  url: https://netboxlabs.github.io/diode/charts
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: unifi-os
+  namespace: unifi-os
+spec:
+  interval: 24h
+  url: https://chrissnell.github.io/unifi-os-kubernetes

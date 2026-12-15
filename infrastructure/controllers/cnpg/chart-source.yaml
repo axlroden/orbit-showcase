@@ -1,13 +1,13 @@
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
-  name: victoria-metrics-single
-  namespace: flux-system
+  name: cloudnative-pg
+  namespace: cnpg-system
 spec:
   interval: 12h
-  url: oci://ghcr.io/victoriametrics/helm-charts/victoria-metrics-single
+  url: oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg
   ref:
-    tag: "0.50.0"
+    tag: "0.29.1"
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

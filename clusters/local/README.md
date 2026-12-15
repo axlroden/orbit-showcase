@@ -107,7 +107,7 @@ breaking them is refused.
   context is the demo's (`scripts/demo/lib.sh`). `tests/platform/demo-cluster` pins all
   of this.
 * **Same charts as production.** `tests/platform/demo-cluster` fails if a chart source
-  here drifts from `infrastructure/sources`.
+  here drifts from production's, beside each release under `infrastructure/controllers/`.
 
 ## Iterating
 

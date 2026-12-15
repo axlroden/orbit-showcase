@@ -4,11 +4,11 @@ metadata:
   name: vm
   namespace: monitoring
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   chartRef:
     kind: OCIRepository
     name: victoria-metrics-single
-    namespace: flux-system
   values:
     server:
       # 12 months: box monitoring replaces Zabbix, whose value was long-horizon capacity/WAN trends.

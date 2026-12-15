@@ -7,11 +7,11 @@ metadata:
   name: kyverno
   namespace: kyverno
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   chartRef:
     kind: OCIRepository
     name: kyverno
-    namespace: flux-system
   values:
     # No legacy kyverno.io policies exist on this cluster. Kyverno 1.20 does
     # not run them; this skips the chart's lookup and its pre-upgrade hook Job.

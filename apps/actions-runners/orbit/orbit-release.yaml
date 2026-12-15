@@ -4,6 +4,7 @@ metadata:
   name: orbit-actions-runner-set
   namespace: actions-runners-orbit
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   # Was suspend: true since this release's creation (1b55fb2) pending
   # orbit-ci-never-starts-so-nothing-gates-orbit: the namespace/quota/secret
@@ -18,7 +19,6 @@ spec:
   chartRef:
     kind: OCIRepository
     name: gha-runner-scale-set
-    namespace: flux-system
   values:
     githubConfigUrl: https://github.com/example-org/orbit
     githubConfigSecret: orbit-actions-runner-github-app

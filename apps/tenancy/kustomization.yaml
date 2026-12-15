@@ -2,9 +2,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - namespaces.yaml
+  - chart-sources.yaml
   - clusterrole.yaml
   - serviceaccounts.yaml
   - rolebindings.yaml
   - secret-pairing.yaml
   - wg-hub-admin-guard.yaml
+  - helm-reconcilers.yaml
   - default-serviceaccounts.yaml

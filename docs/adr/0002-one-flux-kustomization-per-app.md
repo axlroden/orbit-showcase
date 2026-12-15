@@ -1,6 +1,6 @@
 # 0002. One Flux Kustomization per app, parents that render only `ks.yaml`
 
-Status: Accepted; the `ks.yaml` fields and the chain depth are amended by [0011](0011-per-app-reconciler-accounts.md)
+Status: Accepted; the `ks.yaml` fields and the chain depth are amended by [0011](0011-per-app-reconciler-accounts.md), and the chart sources wave is removed by [0013](0013-per-namespace-helm-identities.md)
 
 ## Context
 

@@ -4,6 +4,7 @@ resources:
 - gotk-components.yaml
 - gotk-sync.yaml
 - rbac.yaml
+- helm-reconcilers.yaml
 patches:
   - path: park-allow-egress.yaml
   - path: park-allow-scraping.yaml

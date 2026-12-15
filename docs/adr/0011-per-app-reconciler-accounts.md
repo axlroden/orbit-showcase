@@ -1,6 +1,6 @@
 # 0011. Per-app Flux reconciler accounts
 
-Status: Accepted. Amends [0002](0002-one-flux-kustomization-per-app.md): a `ks.yaml` also names its `serviceAccountName`, and the chain is six levels deep.
+Status: Accepted. Amends [0002](0002-one-flux-kustomization-per-app.md): a `ks.yaml` also names its `serviceAccountName`, and the chain is six levels deep. Amended by [0013](0013-per-namespace-helm-identities.md): helm-controller is impersonated per namespace, and the chain is five levels deep.
 
 ## Context
 

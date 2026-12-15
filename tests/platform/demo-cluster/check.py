@@ -6,8 +6,8 @@ secret, and the demo never reaches the production cluster. Each rule below is
 one way that promise breaks silently.
 
   DEMO-01  a chart source in clusters/local/sources must carry the same url and
-           version production pins in infrastructure/sources, or the demo tests
-           a chart nobody runs;
+           version production pins beside its release under infrastructure/,
+           or the demo tests a chart nobody runs;
   DEMO-02  production must not read clusters/local: no file outside the demo's
            own tooling and docs may name it, and the prod entrypoint must not
            list it;
@@ -72,13 +72,13 @@ def sources(base):
     return out
 
 
-prod_src = sources(ROOT / "infrastructure/sources")
+prod_src = sources(ROOT / "infrastructure")
 local_src = sources(LOCAL / "sources")
 if not local_src:
     fail("DEMO-01", "clusters/local/sources holds no chart source; the check would pass on an empty demo")
 for name, spec in local_src.items():
     if name not in prod_src:
-        fail("DEMO-01", f"{name}: demo chart source has no counterpart in infrastructure/sources")
+        fail("DEMO-01", f"{name}: demo chart source has no counterpart under infrastructure/")
     elif prod_src[name] != spec:
         fail("DEMO-01", f"{name}: demo pins {spec[1:]} but production pins {prod_src[name][1:]}")
 

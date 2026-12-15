@@ -10,10 +10,17 @@
 #                       change, after every Kustomization is Ready under its own
 #                       account), so a Kustomization that forgets serviceAccountName
 #                       fails closed instead of running as admin.
-#   reconciler-ks-parent / reconciler-sources
+#   reconciler-ks-parent
 #                       the parents that only render other Flux objects into
-#                       flux-system: one Role each, nothing else.
+#                       flux-system: one Role, nothing else.
+#   reconciler-sources  named by no Kustomization any more. Kept for one change:
+#                       deleting the infra-sources Kustomization prunes the old
+#                       flux-system chart sources AS this account, and
+#                       kustomize-controller skips that prune (leaving them
+#                       orphaned) when the account is already gone. Delete it
+#                       with the helm-controller flags change.
 #   reconciler-<app>    per app, in apps/tenancy and apps/actions-runners/base.
+#   helm-reconciler     helm-controller's identities, in helm-reconcilers.yaml.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

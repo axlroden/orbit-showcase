@@ -49,7 +49,7 @@
       "groupName": "zitadel core and login"
     },
     {
-      "description": "The runner scale-set chart and its controller chart must move together (same release train, one OCIRepository each under infrastructure/sources)",
+      "description": "The runner scale-set chart and its controller chart must move together (same release train): the controller source in infrastructure/controllers/actions-runners and the 17 pool copies in apps/actions-runners/base/chart-sources.yaml, which the unpublished flux-tenancy check keeps on one version",
       "matchPackageNames": [
         "ghcr.io/actions/actions-runner-controller-charts/**"
       ],

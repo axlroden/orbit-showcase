@@ -32,7 +32,7 @@ fresh() { # a copy of exactly what check.py reads
     mkdir -p "$d/hack/showcase" && cp "$SHOWCASE_RULES" "$d/hack/showcase/"
   fi
   cp -r "$ROOT/$SHOWCASE_DEMO" "$d/$SHOWCASE_DEMO"
-  cp -r "$ROOT/infrastructure/sources" "$d/infrastructure/"
+  cp -r "$ROOT/infrastructure/controllers" "$d/infrastructure/"
   cp -r "$ROOT/scripts" "$d/scripts"
   cp "$ROOT/.github/workflows/demo.yml" "$d/.github/workflows/"
   cp "$ROOT/clusters/prod/kustomization.yaml" "$d/clusters/prod/"

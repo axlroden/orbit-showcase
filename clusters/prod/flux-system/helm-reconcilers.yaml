@@ -1,0 +1,84 @@
+# Who helm-controller installs each chart as. Every HelmRelease names
+# `serviceAccountName: helm-reconciler`, and helm-controller impersonates
+# system:serviceaccount:<the release's namespace>:helm-reconciler, so each
+# namespace has its own Helm identity and a binding decides what it may do.
+# Design and alternatives: docs/adr/0013-per-namespace-helm-identities.md.
+#
+#   cluster-admin (below)    the controller namespaces, whose charts install
+#                            CRDs, ClusterRoles, webhooks, an APIService or a
+#                            StorageClass; and diode, whose chart ships a CRD and
+#                            a ClusterRole (the one app exception, rbac.md).
+#   flux-tenant-reconciler   keep and unifi-os (apps/tenancy/helm-reconcilers.yaml).
+#   flux-runner-set-reconciler
+#                            the 17 runner pools (apps/actions-runners/base/helm-reconciler.yaml).
+#
+# Each namespace's ServiceAccount object is declared beside its release, and it
+# must exist: helm-controller uninstalls a deleted HelmRelease only after it has
+# found the account it impersonates, and without one it removes the HelmRelease
+# and leaves every object the chart installed running. Impersonation is the
+# account's only job, so the policy below takes away the rest: no Pod may run
+# as it and no token may be issued for it. Otherwise anyone who may start a Pod
+# in kube-system, or in diode, would be one manifest away from cluster-admin.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flux-helm-reconciler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: actions-runner-system }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: cert-manager }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: cnpg-system }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: diode }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: garage }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: kube-system }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: kyverno }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: local-path-storage }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: monitoring }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: reloader }
+  - { kind: ServiceAccount, name: helm-reconciler, namespace: traefik }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: helm-reconciler-is-impersonation-only
+  annotations:
+    description: "helm-reconciler accounts serve helm-controller's impersonation only: no Pod runs as one and no token is issued for one."
+spec:
+  # Fail, not Ignore: an evaluation error must not let a request through. The
+  # expressions read only optional fields through ?-access, so a well-formed
+  # Pod, Secret or TokenRequest cannot make them error.
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods", "serviceaccounts/token"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+  validations:
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        (object.spec.?serviceAccountName.orValue('') != 'helm-reconciler' &&
+        object.spec.?serviceAccount.orValue('') != 'helm-reconciler')
+      message: "no Pod may run as helm-reconciler, helm-controller's impersonation-only account (docs/adr/0013-per-namespace-helm-identities.md)"
+    - expression: "request.subResource != 'token' || request.name != 'helm-reconciler'"
+      message: "no token is issued for helm-reconciler, helm-controller's impersonation-only account (docs/adr/0013-per-namespace-helm-identities.md)"
+    - expression: >-
+        request.resource.resource != 'secrets' ||
+        object.?type.orValue('') != 'kubernetes.io/service-account-token' ||
+        object.metadata.?annotations[?'kubernetes.io/service-account.name'].orValue('') != 'helm-reconciler'
+      message: "no token Secret is issued for helm-reconciler, helm-controller's impersonation-only account (docs/adr/0013-per-namespace-helm-identities.md)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: helm-reconciler-is-impersonation-only
+spec:
+  policyName: helm-reconciler-is-impersonation-only
+  validationActions: ["Deny"]

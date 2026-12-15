@@ -4,12 +4,12 @@ metadata:
   name: loki
   namespace: monitoring
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   timeout: 10m
   chartRef:
     kind: OCIRepository
     name: loki
-    namespace: flux-system
   values:
     deploymentMode: SingleBinary
     # Must pair with rulerConfig.storage.local.directory: /rules + tenant "fake".

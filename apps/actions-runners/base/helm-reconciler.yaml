@@ -1,0 +1,400 @@
+# helm-controller's account in each runner pool namespace. Each pool's
+# HelmRelease names `serviceAccountName: helm-reconciler`; this declares that
+# account and binds it to flux-runner-set-reconciler in its own namespace only.
+# No Pod or token may use it (clusters/prod/flux-system/helm-reconcilers.yaml).
+#
+# Not flux-tenant-reconciler: the gha-runner-scale-set chart ships a manager Role
+# (pods, secrets, serviceaccounts, roles, rolebindings) and, in kubernetes
+# container mode, a Role with pods/exec, pods/log and jobs. Kubernetes refuses to
+# create a Role that grants more than its creator holds, so the identity that
+# installs the chart has to hold all of it - more than an app account should.
+# The pool's own account (reconciler-actions-runners-<pool>) keeps the tenant
+# role; only Helm gets this one. Rules: the union of what the chart renders and
+# what its Roles grant, at 0.12.1.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flux-runner-set-reconciler
+rules:
+- apiGroups: ['']
+  resources: [secrets, serviceaccounts]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: ['']
+  resources: [pods]
+  verbs: [get, list, watch, create, delete]
+- apiGroups: ['']
+  resources: [pods/status]
+  verbs: [get]
+- apiGroups: ['']
+  resources: [pods/exec]
+  verbs: [get, create]
+- apiGroups: ['']
+  resources: [pods/log]
+  verbs: [get, list, watch]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [get, list, watch, create, delete]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [roles, rolebindings]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [actions.github.com]
+  resources: [autoscalingrunnersets]
+  verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-almanac
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-almanac-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-beacon
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-beacon-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-comet
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-comet-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-liftoff
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-liftoff-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-meridian
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-meridian-docker
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-meridian-nix
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-nova
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-nova-gate
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-nova-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-orbit
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-orbit-docker
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-reconciler
+  namespace: actions-runners-orbit-image
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-almanac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-almanac
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-almanac-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-almanac-image
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-beacon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-beacon
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-beacon-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-beacon-image
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-comet
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-comet
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-comet-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-comet-image
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-liftoff
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-liftoff
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-liftoff-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-liftoff-image
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-meridian
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-meridian
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-meridian-docker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-meridian-docker
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-meridian-nix
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-meridian-nix
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-nova
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-nova
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-nova-gate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-nova-gate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-nova-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-nova-image
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-orbit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-orbit
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-orbit-docker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-orbit-docker
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-helm-reconciler
+  namespace: actions-runners-orbit-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-runner-set-reconciler
+subjects:
+- kind: ServiceAccount
+  name: helm-reconciler
+  namespace: actions-runners-orbit-image

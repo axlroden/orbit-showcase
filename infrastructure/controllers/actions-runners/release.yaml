@@ -4,12 +4,12 @@ metadata:
   name: actions-runner-controller
   namespace: actions-runner-system
 spec:
+  serviceAccountName: helm-reconciler
   interval: 30m
   suspend: false
   chartRef:
     kind: OCIRepository
     name: gha-runner-scale-set-controller
-    namespace: flux-system
   values:
     replicaCount: 1
     # Every scale set's listener serves gha_* metrics on :8080 (queue depth,
