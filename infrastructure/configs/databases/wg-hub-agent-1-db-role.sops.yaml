@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: wg-hub-agent-1-db-role
+    namespace: nova
+type: kubernetes.io/basic-auth
+stringData:
+    password: ENC[AES256_GCM,data:f+6fkmlGvRD5IT87jQ==,iv:v4ckypK9mHVK99NhSwMSj9crFx9oHt+PQ0jVJmnHV54=,tag:pPar24UBbr2zV3GPjjRTxg==,type:str]
+    username: ENC[AES256_GCM,data:jhhJznOjSZ1bMPhGLA==,iv:ZhQEvcdSJVvM9DnVjA63kJvkTOJyUMEeXOddhgNZA8I=,tag:TYrqLzcu7ibagdY2lJJrXA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBLeHlXRUUrTnpCQm5NZVV2
+            RVI2b1JiYnpEd21HMEJwZWVISGpHN3ZYZmdBCkE0YUNkejIycy9HNVB4NkJobkxK
+            S2pFWHRsNTI2M3dYLzg1WW11UVNJUncKLS0tIEhpWEkrU012UmxpaGxKRWpmckN0
+            WnhxRVg1Sk9kTXB4UDBvMnAvR1FNMjAKa76DsUfzqxqMHIZsNkAd4JTvNigKZQvx
+            Ny7TPrTjqePBNQ93ZMRMsgpvk1D4qQapfI6/RUNBMY+ar1dYdnclyQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:bXnIwLStWTBcmatKBknox3XDWxhOraDNte/yIt8AsXZ3bEsU/Agi4rPqqyrEO4Bf6pI36SyEND7PhvSjCaYZqC/wecaD8yACIeTR/4jm9ejUWcF/83gD8y6udvb5cRF/Hmq+wxEiO0/kxdVcYTxXlAllXZfHa3+lkw10tXsD8ew=,iv:lIVjdGioKyIOt2zYgah0c26xYy7/Tn5TWcd95jG9YWU=,tag:xDLlrUyP9ANLAWN0hUoSjw==,type:str]
+    version: 3.13.3

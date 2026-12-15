@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyverno
+  labels:
+    # Kyverno's own pods are restricted-compliant (chart defaults: non-root,
+    # read-only root, drop ALL, RuntimeDefault seccomp), so say so.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,28 @@
+# The estate's standing drift and staleness checks (CronJobs) and the
+# secret-pairing audit.
+#
+# secret-pairing.yaml binds the audit only in namespaces that exist when
+# infra-configs applies; the app and runner namespaces, declared later, carry
+# their binding where they are declared (its comment says where).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - networkpolicy.yaml
+  - backup-coverage.yaml
+  - secret-pairing.yaml
+  - meridian-fleet-stuck.yaml
+  - gateway-contact-stale.yaml
+  - reloader-staleness.yaml
+  - networkpolicy-node-ips-drift.yaml
+  - netcup-auto-rollback-watch.yaml
+  - netcup-auto-rollback-watch-token-secret-contract.yaml
+  - netcup-auto-rollback-watch-token.sops.yaml
+configMapGenerator:
+  - name: networkpolicy-node-ips
+    namespace: platform-checks
+    files:
+      - networkpolicy-node-ips.txt
+      - networkpolicy-node-podnet-ips.txt
+generatorOptions:
+  disableNameSuffixHash: true

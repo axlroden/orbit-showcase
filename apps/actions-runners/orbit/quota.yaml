@@ -1,0 +1,33 @@
+# Turnover headroom: pods = maxRunners x pods_per_job + 1. A finished runner
+# pod still counts while Terminating, and a quota denial on the next create is
+# synchronous with no retry (ARC 0.12.1): the EphemeralRunner stays Failed.
+# Fund the +1 in EVERY dimension, not only pods. This is the derivation the
+# other pools' quota.yaml files point to.
+#
+# A scopeSelector is NOT the fix: NotTerminating/Terminating key off
+# spec.activeDeadlineSeconds, not shutdown, so NotTerminating matches every
+# runner pod. base/failed-runner-gc.yaml is the compensating control (bounds
+# the damage when a denial happens anyway); do not drop it for this file.
+#
+# Derived from the runner container's declared resources in orbit-release.yaml
+# x (maxRunners + 1) pods; the unpublished runner-quota-coupling check fails if the two drift.
+# The quota must stay above maxRunners' worst case, since an underfunded quota
+# rejects a job at admission instead of queueing it. The limits rise costs no
+# node capacity; the requests rise does, so check `kubectl describe node`
+# (requests, not limits) before raising maxRunners.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: actions-runners
+  namespace: actions-runners-orbit
+spec:
+  hard:
+    # maxRunners: 4 x 1 pod/job + 1 headroom for pod turnover.
+    pods: "5"
+    # 5 pods x the runner's declared requests (800m / 900Mi).
+    requests.cpu: "4"
+    requests.memory: 4500Mi
+    # 5 pods x the runner's declared limits (3 cpu / 2Gi / 4Gi).
+    limits.cpu: "15"
+    limits.memory: 10Gi
+    limits.ephemeral-storage: 20Gi

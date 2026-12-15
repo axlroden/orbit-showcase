@@ -1,0 +1,126 @@
+# App-level HTTP probes (VM scrapes with a target param) for NovaHealthzDown /
+# BeaconPortalDown in vmalert.yaml; the embedded scraper cannot do these.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+data:
+  blackbox.yml: |
+    modules:
+      # 2xx = healthy. nova /healthz returns 200; beacon / returns 200; and the
+      # home lab liveness probe (blackbox-homelab, see victoria-metrics.yaml)
+      # now uses this one too, against Forgejo on tower. It used to have a
+      # module of its own, http_401, expecting the basic-auth challenge from
+      # almanac.example.org - that module is gone because the site it was written
+      # for stopped requiring auth AND stopped being served from the home host,
+      # so the expectation asserted nothing about the host any more.
+      http_2xx:
+        prober: http
+        timeout: 5s
+        http:
+          valid_status_codes: [] # defaults to 2xx
+          method: GET
+          preferred_ip_protocol: ip4
+      # 405 = healthy, and the strange-looking expectation is the whole test.
+      #
+      # This probes GlitchTip's INGEST path from inside the cluster, which is
+      # the point: a pod address is OUTSIDE the internal-allow allowlist, the
+      # same position every browser SDK on a guest device is in. GET on an
+      # ingest endpoint is answered 405 by GlitchTip itself (it is POST-only),
+      # so 405 proves the request reached the APPLICATION. If the allowlist
+      # ever lands on the ingest router, Traefik answers 403 instead and this
+      # goes red - which is the failure that would otherwise be silent, because
+      # nothing watches for events that merely stop arriving.
+      #
+      # No credentials and no event: a GET cannot store anything, so the probe
+      # cannot pollute the error stream it is protecting.
+      http_405:
+        prober: http
+        timeout: 5s
+        http:
+          valid_status_codes: [405]
+          method: GET
+          preferred_ip_protocol: ip4
+      # 403 = healthy, for the opposite reason: this asserts that a CONTROL IS
+      # STILL APPLIED. From a pod address, GlitchTip's UI must be refused by
+      # Traefik's allowlist. Without this, someone could remove the middleware
+      # annotation and the console would go back to being open to the internet
+      # with everything still green - which is exactly the state that produced
+      # this pair of probes.
+      #
+      # It also goes red if the site is simply down. That is acceptable and
+      # deliberate: both facts want a human, and the alert says which it cannot
+      # distinguish rather than implying it can.
+      http_403:
+        prober: http
+        timeout: 5s
+        http:
+          valid_status_codes: [403]
+          method: GET
+          preferred_ip_protocol: ip4
+      # The Ruckus vSZ answers on 8443 with a self-signed certificate, so
+      # verification is off: the probe asks "does the controller answer this
+      # pod's node at all", not "is the certificate good". A login redirect
+      # counts as up. A timeout is the failure we want to see: the vSZ
+      # allowlist DROPS packets from a node it does not admit (11h
+      # dark, one node admitted, the hub moved).
+      http_vsz:
+        prober: http
+        timeout: 8s
+        http:
+          valid_status_codes: [200, 301, 302, 303, 307, 308, 401, 403]
+          method: GET
+          preferred_ip_protocol: ip4
+          no_follow_redirects: true
+          tls_config: { insecure_skip_verify: true }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+  annotations:
+    # The exporter reads its config once at startup: without this, module edits
+    # reach the ConfigMap but never the running prober.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: blackbox-exporter } }
+  template:
+    metadata: { labels: { app: blackbox-exporter } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, seccompProfile: { type: RuntimeDefault } }
+      # Movable: may run on the actions-runner nodes. See the unpublished zero-downtime-upgrade-plan.md section 9.
+      tolerations:
+        - {key: actions-runner, operator: Equal, value: "true", effect: NoSchedule}
+      containers:
+        - name: blackbox-exporter
+          image: prom/blackbox-exporter:v0.29.1
+          args: ["--config.file=/etc/blackbox/blackbox.yml"]
+          ports: [{ containerPort: 9115 }]
+          # /-/healthy answers 200 for EVERY path (catch-all), so no
+          # status check can discriminate; it only differs by body ("Healthy"),
+          # which still proves the server is up and serving.
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9115
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts: [{ name: config, mountPath: /etc/blackbox }]
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 48Mi } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes: [{ name: config, configMap: { name: blackbox-exporter } }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox-exporter
+  namespace: monitoring
+spec:
+  selector: { app: blackbox-exporter }
+  ports: [{ name: http, port: 9115, targetPort: 9115 }]

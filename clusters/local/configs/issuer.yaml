@@ -1,0 +1,12 @@
+# The stand-in for production's letsencrypt-prod ClusterIssuer, which solves
+# DNS01 through the Cloudflare API (infrastructure/configs/cert-manager) and
+# so needs a real domain and a real token. A self-signed issuer needs neither:
+# browsers warn once, curl needs -k, and everything downstream of the
+# certificate (Ingress annotation, Certificate, TLS secret, Traefik) is the
+# same code path as production.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: demo-selfsigned
+spec:
+  selfSigned: {}

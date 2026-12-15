@@ -1,0 +1,30 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: require-resources}
+policies: [../../workload-hygiene/require-resources.yaml]
+resources: [resources.yaml]
+results:
+- policy: require-resources
+  resources: [good]
+  kind: Pod
+  result: pass
+- policy: require-resources
+  resources: [bad-unset]
+  kind: Pod
+  result: fail
+- policy: require-resources
+  resources: [bad-no-memory-limit]
+  kind: Pod
+  result: fail
+- policy: require-resources
+  resources: [bad-no-cpu-request]
+  kind: Pod
+  result: fail
+- policy: require-resources
+  resources: [bad-init]
+  kind: Pod
+  result: fail
+- policy: require-resources
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail

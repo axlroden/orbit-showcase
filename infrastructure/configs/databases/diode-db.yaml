@@ -1,0 +1,107 @@
+# The Namespace is declared here, not in apps/tenancy/namespaces.yaml: apps-tenancy
+# applies after infra-configs, so diode-db would wait on a namespace that is only
+# created once infra-configs is Ready - which it never is. prune: disabled
+# because removing it from this file must never delete the namespace and the
+# database in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: diode
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    netbox-stack.acme.io/dark: 'true'
+    # Written down rather than inherited from the node's admission default.
+    # enforce stays at baseline; restricted is audited and warned so drift shows.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Diode's dedicated two-instance CNPG cluster (netbox-db pattern). Hosts two
+# databases: diode's own (initdb owner, secret `diode-db-app`) and Hydra's (a
+# managed role with a SOPS password), as one cluster is enough for Hydra.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: diode-db
+  namespace: diode
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    # Same named gap as netbox-db: no off-site backup.
+    backup.example.com/offsite: "none"
+    backup.example.com/offsite-reason: >-
+      Dark-to-live activation (Diode only): backup wiring is a named
+      follow-up, matching netbox-db's same gap. Local-path PVC durability
+      survives pod/process restarts, not node loss.
+spec:
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  # Two instances on separate nodes. local-path pins each PV to its node, so the
+  # replica tolerates the runner taint where present, to schedule on m92/umb.
+  instances: 2
+  affinity:
+    podAntiAffinityType: required
+    tolerations:
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+  storage:
+    size: 10Gi
+    storageClass: local-path
+  bootstrap:
+    initdb:
+      database: diode
+      owner: diode
+  managed:
+    roles:
+      - name: diode_hydra
+        ensure: present
+        login: true
+        passwordSecret:
+          name: diode-hydra-db-role
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: diode-hydra
+  namespace: diode
+spec:
+  name: diode_hydra
+  owner: diode_hydra
+  cluster:
+    name: diode-db
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: diode-db-allow-ingress
+  namespace: diode
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: diode-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9187

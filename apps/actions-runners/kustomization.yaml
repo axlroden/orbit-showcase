@@ -1,0 +1,8 @@
+# One Flux Kustomization per runner pool (each directory's ks.yaml), plus
+# base/, which owns the namespaces. The isolation argument is in README.md:
+# a broken release file can only ever fail its own pool.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base/ks.yaml
+  - orbit/ks.yaml

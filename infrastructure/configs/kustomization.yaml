@@ -1,0 +1,14 @@
+# Cluster-wide configuration that needs the controllers' CRDs, grouped by
+# concern and reconciled as one Flux Kustomization each (ks.yaml per group).
+# Ordering is each group's dependsOn.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../../components/flux-defaults
+  - ../../components/flux-cluster-reconciler
+resources:
+  - cert-manager/ks.yaml
+  - flux/ks.yaml
+  - databases/ks.yaml
+  - backups/ks.yaml
+  - checks/ks.yaml

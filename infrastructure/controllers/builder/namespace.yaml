@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: builder
+  labels:
+    # baseline, not privileged: the builder pod asks for no privilege, only
+    # runAsUser 0, which baseline admits. privileged would let anything that
+    # can create a pod here mount a node.
+    pod-security.kubernetes.io/enforce: baseline

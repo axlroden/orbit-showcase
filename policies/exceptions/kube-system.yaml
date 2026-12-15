@@ -1,0 +1,24 @@
+# Host-access allowlist entry: the reason is the annotation below. Review it with the
+# manifests of the namespace, and delete the exception when the need goes away.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: host-access-kube-system
+  namespace: kyverno
+  annotations:
+    orbit.io/reason: 'kube-router is the CNI: it programs routes and iptables on the node (host network,
+      NET_ADMIN, privileged) and takes the node''s xtables.lock. The namespace is also outside the admission
+      webhook, so this only keeps the policy report honest.'
+spec:
+  policyRefs:
+  - name: restrict-host-network
+    kind: ValidatingPolicy
+  - name: restrict-host-path
+    kind: ValidatingPolicy
+  - name: restrict-privileged
+    kind: ValidatingPolicy
+  - name: restrict-net-admin
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: namespace-is-kube-system
+    expression: object.metadata.namespace == 'kube-system'

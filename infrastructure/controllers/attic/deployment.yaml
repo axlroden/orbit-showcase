@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atticd
+  namespace: attic
+  annotations:
+    # atticd reads its config file and token env once at start, so a changed
+    # ConfigMap only applies on restart (cheap: single stateless cache server).
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: atticd
+  template:
+    metadata:
+      labels:
+        app: atticd
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: atticd
+          # Pinned (attic publishes no semver; tagged by commit SHA), bumped by
+          # Renovate. Trust boundary: anyone with write access to the
+          # ghcr.io/zhaofengli package can publish this tag; no image signature
+          # verification yet.
+          image: ghcr.io/zhaofengli/attic:9eda345a743f50999de04f59a170806c3e029eea
+          args: ["-f", "/etc/atticd/server.toml"]
+          env:
+            - name: RUST_LOG
+              value: info
+            # no IMDS in k8s: stop the AWS SDK probing for a region (1s/op).
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: attic-secret
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/atticd }
+            - { name: config, mountPath: /etc/atticd/server.toml, subPath: server.toml, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: attic-data
+        - name: config
+          configMap:
+            name: attic-config

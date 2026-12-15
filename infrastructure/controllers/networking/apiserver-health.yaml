@@ -1,0 +1,70 @@
+# Health endpoint for the k8s.example.com Cloudflare LB monitor (terraform/lb.tf,
+# ticket). The monitor used to TCP-connect to :6443 from Cloudflare's ranges, so
+# those ranges had to be admitted to the apiserver port, and they include WARP and
+# Workers egress. It now makes an HTTPS GET to each node's Traefik on :443 instead.
+#
+# Traefik runs hostNetwork on every node, so `localhost` in this Service is the
+# NODE the request landed on: each node answers for its own apiserver, which is the
+# signal a per-node DNS failover needs. (A ClusterIP Service would spread the probe
+# across all apiservers and hide which node is down.) Loopback traffic is not
+# subject to the Talos ingress firewall.
+#
+# Only the exact path /livez is routed, for this Host only. Anonymous apiserver auth
+# is OFF on this cluster (talos/patches/all/00-machine.yaml.tpl), so an anonymous
+# GET answers 401 with a Status body whose message is "Unauthorized": the monitor
+# expects exactly that. Traefik's own pages (404 unrouted, 502/503 when the
+# loopback backend is down) cannot produce it, so it proves THIS node's apiserver
+# answers HTTPS; it does not run /livez's internal checks. Everything else on
+# k8s.example.com:443 gets Traefik's default 404, never the apiserver.
+# The loopback hop to :6443 speaks TLS with the apiserver's own certificate, which
+# does not cover "localhost" for a verifying client, hence insecureSkipVerify; nothing
+# leaves the node on this hop. Traefik reads serversscheme and serverstransport from
+# the SERVICE, not the Ingress (see unifi-os's unpublished ingress.yaml).
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: kube-apiserver-local
+  namespace: traefik
+spec:
+  insecureSkipVerify: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kube-apiserver-local
+  namespace: traefik
+  annotations:
+    traefik.ingress.kubernetes.io/service.serversscheme: https
+    traefik.ingress.kubernetes.io/service.serverstransport: traefik-kube-apiserver-local@kubernetescrd
+spec:
+  type: ExternalName
+  externalName: localhost
+  ports:
+    - name: https
+      port: 6443
+      targetPort: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kube-apiserver-livez
+  namespace: traefik
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    # No tls: block (no certificate for a host reached by node IP): router.tls
+    # terminates TLS with Traefik's default certificate, which the monitor accepts
+    # via allow_insecure.
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: k8s.example.com
+      http:
+        paths:
+          - path: /livez
+            pathType: Exact
+            backend:
+              service:
+                name: kube-apiserver-local
+                port:
+                  number: 6443

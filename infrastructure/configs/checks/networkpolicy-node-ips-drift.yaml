@@ -1,0 +1,173 @@
+# networkpolicy-node-ips.txt and networkpolicy-node-podnet-ips.txt declare every
+# hostNetwork-backed rule's addresses: each node's InternalIP, and each node's
+# flannel.1 (where a hostNetwork pod on ANOTHER node arrives from).
+# The unpublished check-networkpolicy-node-ips.sh (in `make test`) keeps consuming
+# manifests in sync with the files; this CronJob keeps the FILES honest against
+# the live nodes (the unpublished check-networkpolicy-node-ips-live.sh), because replacing
+# a node leaves files and manifests stale in lockstep, with the static check green.
+# Read-only (get/list on nodes): it reports, the fix is a manifest edit.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: node-ips-drift
+  namespace: platform-checks
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: node-ips-drift
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: node-ips-drift
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: node-ips-drift
+subjects:
+  - kind: ServiceAccount
+    name: node-ips-drift
+    namespace: platform-checks
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: node-ips-drift-check
+  namespace: platform-checks
+spec:
+  # Nodes change on a human timescale; daily is enough.
+  schedule: "20 4 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: node-ips-drift-check
+        spec:
+          serviceAccountName: node-ips-drift
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  # A run that found no nodes is NOT a pass - same discipline
+                  # as backup-coverage: an empty answer (RBAC wrong, API not
+                  # answering) must not read as "nothing to check".
+                  kubectl get nodes -o json > /tmp/nodes.json
+                  live_count="$(jq '.items | length' /tmp/nodes.json)"
+                  if [ "$live_count" -eq 0 ]; then
+                    echo "FATAL: no live nodes visible - the API is not answering or the RBAC is wrong. An empty answer is not a pass." >&2
+                    exit 1
+                  fi
+
+                  rc=0
+
+                  jq -r '.items[].status.addresses[] | select(.type=="InternalIP") | .address' /tmp/nodes.json \
+                    | sort -u > /tmp/live-ips.txt
+
+                  sed -e 's/#.*//' -e '/^[[:space:]]*$/d' /config/networkpolicy-node-ips.txt \
+                    | sed -e 's#/32##' | sort -u > /tmp/declared-ips.txt
+
+                  if [ ! -s /tmp/declared-ips.txt ]; then
+                    echo "FATAL: declared node-ips file rendered empty - the ConfigMap or the source file is wrong." >&2
+                    exit 1
+                  fi
+
+                  if ! diff -u /tmp/declared-ips.txt /tmp/live-ips.txt > /tmp/diff.txt; then
+                    echo "DRIFT: infrastructure/configs/checks/networkpolicy-node-ips.txt no longer matches the live node InternalIP set." >&2
+                    echo "This is the file the unpublished check-networkpolicy-node-ips.sh keeps every egress rule in sync with -" >&2
+                    echo "every consuming NetworkPolicy (Traefik, the apiserver egress from #28, and any future one) is now" >&2
+                    echo "silently wrong in the same direction as this drift, whether or not it has failed yet." >&2
+                    cat /tmp/diff.txt >&2
+                    rc=1
+                  fi
+
+                  # The SECOND node address family: each node's
+                  # flannel.1, which is the network address of its podCIDR, and
+                  # which is the source a hostNetwork Traefik on another node
+                  # actually arrives from. Drifts on exactly the same events as
+                  # the InternalIP set - a node replaced or added gets a new
+                  # podCIDR - and its staleness is worse, because the WAN half
+                  # of the same rule keeps working on one node and the failure
+                  # reads as an app fault, not a policy fault.
+                  #
+                  # podCIDR only. The stronger check - that flannel.1 is really
+                  # configured with that address - needs pods/exec, which this
+                  # read-only Job deliberately does not have; it lives in
+                  # the unpublished check-networkpolicy-node-ips-live.sh instead.
+                  jq -r '.items[] | .spec.podCIDR // ""' /tmp/nodes.json \
+                    | sed -e '/^$/d' -e 's#^\([0-9]*\.[0-9]*\.[0-9]*\)\.0/[0-9]*$#\1.0#' \
+                    | sort -u > /tmp/live-podnet.txt
+
+                  if grep -qv '^[0-9]*\.[0-9]*\.[0-9]*\.0$' /tmp/live-podnet.txt; then
+                    echo "FATAL: a live podCIDR is not an IPv4 block ending in .0 - the assumption that flannel.1 is the" >&2
+                    echo "podCIDR network address no longer holds, and every Traefik ingress rule rests on it." >&2
+                    cat /tmp/live-podnet.txt >&2
+                    exit 1
+                  fi
+
+                  sed -e 's/#.*//' -e '/^[[:space:]]*$/d' /config/networkpolicy-node-podnet-ips.txt \
+                    | sed -e 's#/32##' | sort -u > /tmp/declared-podnet.txt
+
+                  if [ ! -s /tmp/declared-podnet.txt ]; then
+                    echo "FATAL: declared node-podnet-ips file rendered empty - the ConfigMap or the source file is wrong." >&2
+                    exit 1
+                  fi
+
+                  if ! diff -u /tmp/declared-podnet.txt /tmp/live-podnet.txt > /tmp/diff-podnet.txt; then
+                    echo "DRIFT: infrastructure/configs/checks/networkpolicy-node-podnet-ips.txt no longer matches the live podCIDR set." >&2
+                    echo "Every Traefik-facing ingress NetworkPolicy allows these /32s so that a hostNetwork Traefik on a" >&2
+                    echo "DIFFERENT node can reach the backend. Stale here means those hostnames answer only on the node" >&2
+                    echo "their pod sits on and 502 from the others - see ticket." >&2
+                    cat /tmp/diff-podnet.txt >&2
+                    rc=1
+                  fi
+
+                  if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+                  echo "node-ips-drift: both declared files match $live_count live node(s), no drift"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: declared-ips
+                  mountPath: /config
+                  readOnly: true
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: declared-ips
+              configMap:
+                name: networkpolicy-node-ips

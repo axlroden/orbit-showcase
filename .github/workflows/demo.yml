@@ -1,0 +1,121 @@
+# The demo cluster, end to end, on GitHub-hosted runners: boot kind, bootstrap
+# Flux from clusters/local, wait for every Kustomization to be Ready, then run
+# the behavioural checks (make demo-verify). Pull requests also get a comment
+# with the rendered-manifest diff.
+#
+# This workflow needs no secret and cannot reach production: it runs on a fresh
+# GitHub-hosted VM, the cluster is created on that VM and destroyed with it, and
+# the only credential in play is the job's own GITHUB_TOKEN, scoped below.
+name: demo
+
+on:
+  pull_request:
+    paths:
+      - clusters/local/**
+      - components/**
+      - infrastructure/sources/**
+      - scripts/demo/**
+      - tests/platform/demo-cluster/**
+      - .github/workflows/demo.yml
+  push:
+    # The default branch: master here, main in the public showcase export.
+    branches: [master, main]
+    paths:
+      - clusters/local/**
+      - components/**
+      - infrastructure/sources/**
+      - scripts/demo/**
+      - tests/platform/demo-cluster/**
+      - .github/workflows/demo.yml
+  schedule:
+    # Charts and images are pulled live, so an upstream release can break the
+    # demo with no change here. Weekly is often enough to notice.
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUX_VERSION: 2.10.1
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  FLATE_VERSION: v0.8.2
+  FLATE_SHA256: 04ace7eae3a7f4ed3b3636ce08aeb5f5146866476501005c820efbde0656f2a1
+
+jobs:
+  boot:
+    name: boot and verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8 # v2.10.1
+        with:
+          version: ${{ env.FLUX_VERSION }}
+      - name: Install kind
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  /tmp/kind" | sha256sum -c -
+          sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+      - name: make demo
+        run: make demo
+      - name: make demo-verify
+        run: make demo-verify
+      - name: Diagnose
+        if: failure()
+        run: bash scripts/demo/diagnose.sh
+      - name: make demo-down
+        if: always()
+        run: make demo-down
+
+  diff:
+    name: rendered-manifest diff
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install flate
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/flate.tgz "https://github.com/home-operations/flate/releases/download/${FLATE_VERSION}/flate_${FLATE_VERSION#v}_linux_amd64.tar.gz"
+          echo "${FLATE_SHA256}  /tmp/flate.tgz" | sha256sum -c -
+          sudo tar -xz -C /usr/local/bin -f /tmp/flate.tgz flate
+      - name: Render the diff
+        env:
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+        run: bash scripts/demo/pr-diff.sh "$BASE_REF" "$RUNNER_TEMP/demo-diff.md"
+      - name: Show it in the run summary
+        if: always()
+        run: '[ ! -s "$RUNNER_TEMP/demo-diff.md" ] || cat "$RUNNER_TEMP/demo-diff.md" >> "$GITHUB_STEP_SUMMARY"'
+      # A fork's token is read-only, so the comment is only for branches of
+      # this repository; a fork's author still gets the run summary above.
+      - name: Comment on the pull request
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker='<!-- orbit-demo-diff -->'
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+                --jq "[.[] | select(.body | startswith(\"${marker}\"))][0].id // empty")"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F "body=@${RUNNER_TEMP}/demo-diff.md" >/dev/null
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F "body=@${RUNNER_TEMP}/demo-diff.md" >/dev/null
+          fi

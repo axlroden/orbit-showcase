@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: demo-pg-s3
+    namespace: demo-db
+type: Opaque
+stringData:
+    ACCESS_KEY_ID: ENC[AES256_GCM,data:G89D71FnoYGcuwjquA==,iv:s8yV49OMDEGlgtmjj3CVK3I4lghcP6wHLZi6KgdJKnM=,tag:1HvxhQJRm1f7ojop597G7A==,type:str]
+    ACCESS_SECRET_KEY: ENC[AES256_GCM,data:CIGQZ2d0pduYkPIDuorKAJJWkEX0xrOW,iv:KnpJtB/2H1PwXkgjz3QlkmNbldeTxCQjsLGxpE1uy+k=,tag:qKE0B6qV8qw+Jco0KZ7p7w==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBEZzNGRFhFY29uM0gyVnB5
+            QVpwUHdIelp4Q1MxVHdGZUN5SXVYWG5xM3g4CkRXb0l1blRTc29WR0tPWFNXTlNW
+            RjVLaHB3NFkwYnlNOGEyWHZsakszb1UKLS0tIGt3U3RUZ21DQ2RkK0lQQmdSV2RG
+            TTJJS1M3TzFGRXRxcXFJMTV6UDdyN00KFq2juVEuglo/yK/X7Z1Gi24hIrfBggB/
+            RZ46hrO+W39IepUvbFTH4R/SyHQRAhYweaWNC9a9UQYnnpcc6NbEuw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1yxa9j2tqkft0v8a6x3ddykmehwhry66zt539tsqz8maescsm8acsl0reum
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-14T13:51:16Z"
+    mac: ENC[AES256_GCM,data:FY/j0kI8w09MKdZrhhM8q/FNfe1Z8f0Fd7SsygMXfk2WzVFBA7JaEFmaLjkuLuC6mO5Pwer+b6yfOfOXGgGuse77N3bWMj4PggjHu8yeCfNyItgkEWOjW2drOzZxEa53lA5YTo1E0N7FqPtdEcw30sygFNNPywSizGjwfUwK/zY=,iv:uOOLwo3BdKbIq5+JCv2JaODQnvwL4OoW3KwG8/jT/8I=,tag:RMELclXKg4mxi6qqUnz7qw==,type:str]
+    version: 3.13.3

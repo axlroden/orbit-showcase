@@ -1,0 +1,126 @@
+# meridian binary-cache builder: builds each configured toplevel closure on a
+# persistent /nix store and pushes it to attic; appliances only substitute from
+# https://attic.example.com/meridian. Idempotent: unchanged master is a no-op.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: meridian-cache
+  namespace: builder
+spec:
+  # Hourly: shares a small node with nova-db and the RADIUS pod, so a build
+  # spike must not starve them. Forbid so slow builds never stack.
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # 21600 = JobFailed's window in monitoring/vmalert.yaml, so a failed Job is
+      # deleted exactly when the alert stops caring. Shorter deletes evidence early.
+      ttlSecondsAfterFinished: 21600
+      backoffLimit: 1
+      activeDeadlineSeconds: 5400
+      template:
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 0
+          # Seed the store from the image once; the PVC mounts elsewhere so the
+          # image's own /nix stays visible.
+          initContainers:
+            - name: seed-store
+              image: nixos/nix:2.36.0
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              command: ["bash", "-euc"]
+              args:
+                - |
+                  if [ ! -e /seed/store ]; then
+                    echo "seeding persistent nix store from image"
+                    cp -a /nix/. /seed/
+                  fi
+                  # /etc/passwd and friends are symlinks into the image's
+                  # /nix/store. A store seeded by an older image lacks the new
+                  # image's paths, so they dangle and ssh fails with "No user
+                  # exists for uid 0" (nix 2.35.4, #448/#484). Copy any missing
+                  # paths on every run; -n never overwrites the persistent store.
+                  # The copies are not registered in the Nix DB, so the end-of-run
+                  # GC deletes them and this step restores them each run (~470 MiB
+                  # of churn per hour). Register or gcroot them to stop that.
+                  cp -an /nix/store/. /seed/store/
+              volumeMounts:
+                - { name: nix-store, mountPath: /seed }
+          containers:
+            - name: build
+              image: nixos/nix:2.36.0
+              envFrom:
+                - secretRef:
+                    name: nix-builder
+              env:
+                - name: REF
+                  valueFrom: { configMapKeyRef: { name: nix-builder-config, key: REF } }
+                - name: ATTRS
+                  valueFrom: { configMapKeyRef: { name: nix-builder-config, key: ATTRS } }
+                - name: ATTIC_ENDPOINT
+                  valueFrom: { configMapKeyRef: { name: nix-builder-config, key: ATTIC_ENDPOINT } }
+                - name: ATTIC_CACHE
+                  valueFrom: { configMapKeyRef: { name: nix-builder-config, key: ATTIC_CACHE } }
+              resources:
+                # Capped so a build cannot OOM/CPU-starve the node's DB + RADIUS.
+                requests: { cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi }
+                limits: { cpu: "2", memory: 6Gi }
+              volumeMounts:
+                - { name: nix-store, mountPath: /nix } # persistent, seeded store
+                # 0400: ssh refuses a group/world-readable key (secret default 0644).
+                - { name: ssh, mountPath: /ssh, readOnly: true }
+              command: ["bash", "-euc"]
+              args:
+                - |
+                  export HOME=/tmp
+                  export NIX_CONFIG="experimental-features = nix-command flakes
+                  substituters = https://cache.nixos.org
+                  max-jobs = auto"
+                  # Read-only deploy key, not a PAT. This job needs to read one
+                  # repository; the credential it used to hold could write to
+                  # every repository the owning account could reach, including
+                  # orbit - which Flux deploys from, unattended. Code execution
+                  # here was therefore a path to production. See
+                  # the unpublished shared-github-credential.md.
+                  #
+                  # StrictHostKeyChecking stays ON with a pinned known_hosts: a
+                  # builder that trusts whatever answers on port 22 would swap
+                  # one silent path to production for another.
+                  export GIT_SSH_COMMAND="ssh -i /ssh/identity -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+                  FLAKE="git+ssh://git@github.com/example-org/meridian?ref=$REF"
+                  # attic-client from a PINNED nixpkgs, not the registry's
+                  # floating `nixpkgs`: it receives ATTIC_TOKEN, which can push
+                  # to the cache every meridian appliance substitutes from, so
+                  # whatever nixpkgs-unstable resolved to that hour would hold
+                  # the fleet's supply chain. Bump the rev deliberately
+                  # (nixos-unstable head, `git ls-remote` it).
+                  ATTIC="github:NixOS/nixpkgs/0bb2eedc20e4739f29e8045034f2828ad7054f8f#attic-client"
+                  echo "== attic login =="
+                  nix run "$ATTIC" -- login acme "$ATTIC_ENDPOINT" "$ATTIC_TOKEN"
+                  echo "== building meridian@$REF =="
+                  for a in $ATTRS; do
+                    echo "--- $a ---"
+                    OUT=$(nix build --no-write-lock-file --no-link --print-out-paths "$FLAKE#$a")
+                    echo "pushing $OUT to attic:$ATTIC_CACHE"
+                    nix run "$ATTIC" -- push "$ATTIC_CACHE" "$OUT"
+                  done
+                  # Bound the persistent build store (attic holds the cache, so
+                  # local GC only affects rebuild incrementality).
+                  echo "== gc builder store (>7d) =="
+                  nix-collect-garbage --delete-older-than 7d >/dev/null 2>&1 || true
+                  echo "== done =="
+          volumes:
+            - name: nix-store
+              persistentVolumeClaim:
+                claimName: nix-store
+            - name: ssh
+              secret:
+                secretName: nix-builder-ssh
+                defaultMode: 0400

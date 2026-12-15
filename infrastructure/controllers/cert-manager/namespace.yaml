@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    # Explicit baseline (otherwise inherited from Talos's default, invisible in
+    # review). Could hold restricted, but a chart upgrade would be refused rather than warned.
+    pod-security.kubernetes.io/enforce: baseline
+    # warn/audit only: report drift toward restricted without breaking upgrades.
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

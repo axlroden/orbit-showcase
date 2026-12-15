@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: ghcr-pull
+    namespace: kyverno
+type: kubernetes.io/dockerconfigjson
+stringData:
+    .dockerconfigjson: ENC[AES256_GCM,data:dUM=,iv:JC8YaoSFt3DEPN6qsYiG6JzR8+7fHWvpqpp6wnd6s0U=,tag:mkDVV9wmv+2y4XT3U4Z98A==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBRWk9WS2M4Y2lTUEVKUXlN
+            NmpqLzY3R0pMbkkxODFpTy9zSWZ0RXNYNzBRCnZnaTRSWklJYlJ0emUwR2tiSjRa
+            TkdHUW9UOXpJU0EzTk9zb2lyYlQyS0EKLS0tIHZlUWEyV2xjN3BzM0lORUxNVnFx
+            ajFGcno2R01uSFZGUnFHL1BHdFdTLzQKRKqvO18xO9AX8UFi/7ZV4TqjCI7owcQG
+            IjwcQfzhxofyzqrr0f2tAr5+hy1x55TqDamITFuAGMRgJzCrlLuDgQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:aDpc/7h75EHRaJRSNLnIdGiyN3zyo4vHLOFt3JY0GCf/LqpUaqHUrCJwW+z6PNybMJ8IsgcvrXqMOhh2MZFd53K3ueckGVpbV1muBSZA6yB5XEMvJYnVHu5EFbCWCExnjKo9nuzWl7GunBg3Vyq+yyNzDKwK908jSJA77XKND10=,iv:8x5rKMlysJUq/e4hRgDdAQwIdw3zBbYRAAYHCwbiq2g=,tag:g2vBC3tE62Bxl0Mt2Mz8Mw==,type:str]
+    version: 3.13.3

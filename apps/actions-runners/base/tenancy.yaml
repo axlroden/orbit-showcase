@@ -1,0 +1,547 @@
+# Reconciler ServiceAccounts and bindings for the runner pools, next to the
+# namespaces this Kustomization creates (a RoleBinding into a namespace that does
+# not exist is a permanent failure, ticket). Same ClusterRole as the app tenants
+# (apps/tenancy/clusterrole.yaml), bound per pool namespace. The nova and orbit
+# pools also write one release-pin ConfigMap into nova: one named ConfigMap each.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-almanac
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-almanac-image
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-beacon
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-beacon-image
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-comet
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-comet-image
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-liftoff
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-liftoff-image
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-meridian
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-meridian-docker
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-meridian-nix
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-nova
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-nova-gate
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-nova-image
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-orbit
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-orbit-docker
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-actions-runners-orbit-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-almanac
+  namespace: actions-runners-almanac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-almanac
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-almanac-image
+  namespace: actions-runners-almanac-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-almanac-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-beacon
+  namespace: actions-runners-beacon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-beacon
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-beacon-image
+  namespace: actions-runners-beacon-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-beacon-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-comet
+  namespace: actions-runners-comet
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-comet
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-comet-image
+  namespace: actions-runners-comet-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-comet-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-liftoff
+  namespace: actions-runners-liftoff
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-liftoff
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-liftoff-image
+  namespace: actions-runners-liftoff-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-liftoff-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-meridian
+  namespace: actions-runners-meridian
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-meridian
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-meridian-docker
+  namespace: actions-runners-meridian-docker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-meridian-docker
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-meridian-nix
+  namespace: actions-runners-meridian-nix
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-meridian-nix
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-nova
+  namespace: actions-runners-nova
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-nova
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-nova-gate
+  namespace: actions-runners-nova-gate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-nova-gate
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-nova-image
+  namespace: actions-runners-nova-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-nova-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-orbit
+  namespace: actions-runners-orbit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-orbit
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-orbit-docker
+  namespace: actions-runners-orbit-docker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-orbit-docker
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-reconciler-orbit-image
+  namespace: actions-runners-orbit-image
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flux-tenant-reconciler
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-orbit-image
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flux-release-pin-nova
+  namespace: nova
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - update
+  - patch
+  - delete
+  resourceNames:
+  - nova-release-pin
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-release-pin-nova
+  namespace: nova
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flux-release-pin-nova
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-nova
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flux-release-pin-orbit
+  namespace: nova
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - update
+  - patch
+  - delete
+  resourceNames:
+  - orbit-release-pin
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-release-pin-orbit
+  namespace: nova
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flux-release-pin-orbit
+subjects:
+- kind: ServiceAccount
+  name: reconciler-actions-runners-orbit
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-almanac
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-almanac-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-beacon
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-beacon-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-comet
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-comet-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-liftoff
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-liftoff-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-meridian
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-meridian-docker
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-meridian-nix
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-nova
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-nova-gate
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-nova-image
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-orbit
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-orbit-docker
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: actions-runners-orbit-image
+automountServiceAccountToken: false

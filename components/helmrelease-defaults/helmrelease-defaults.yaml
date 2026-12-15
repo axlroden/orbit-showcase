@@ -1,0 +1,34 @@
+# Strategic merge patch applied to every HelmRelease.
+#
+# crds CreateReplace on BOTH install and upgrade: Helm's default never upgrades
+# a chart's crds/ directory, so a chart bump that ships a new CRD version
+# (CloudNativePG, cert-manager when crds are templated off) silently leaves
+# the old schema in the cluster. CreateReplace is what the Flux docs recommend.
+#
+# Remediation: a failed upgrade rolls back to the last good revision instead
+# of leaving the release stuck in "failed" until the next edit; a failed first
+# install is retried three times. cleanupOnFail removes the objects a failed
+# upgrade created.
+#
+# driftDetection warn, not enabled: enabled would re-apply fields an operator
+# or webhook mutates on purpose (cert-manager cainjector caBundle, resources an
+# autoscaler sets). warn makes the drift visible in events and `flux events`
+# without acting on it; promote individual releases to enabled with ignore
+# rules once their drift has been looked at.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: patched-by-component
+spec:
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  driftDetection:
+    mode: warn

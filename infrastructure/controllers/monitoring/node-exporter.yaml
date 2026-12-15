@@ -1,0 +1,23 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: node-exporter
+  namespace: monitoring
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: prometheus-node-exporter
+    namespace: flux-system
+  values:
+    hostNetwork: true
+    hostPID: true
+    # Do not add --collector.wireguard: this image's v1.11.1 binary rejects it and crashloops.
+    # WG peer metrics come from wg-hub-agent's :9586 instead.
+    service:
+      port: 9100
+    resources:
+      requests: { cpu: 10m, memory: 24Mi }
+      limits: { memory: 64Mi }
+    tolerations:
+      - operator: Exists # scrape control-plane nodes too (single-node cluster)

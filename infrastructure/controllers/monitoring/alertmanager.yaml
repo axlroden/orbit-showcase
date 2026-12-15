@@ -1,0 +1,269 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: monitoring
+data:
+  alertmanager.yml: |
+    route:
+      receiver: slack
+      group_by: ["alertname", "namespace"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        # Dead man's switch: the always-firing Watchdog rule (vmalert.yaml)
+        # pings the Better Stack heartbeat every ~5m. Missed pings = the
+        # node/alerting stack is dead, and Better Stack pages from OUTSIDE
+        # the cluster.
+        # Tight intervals are the point (legacy cluster pattern).
+        - receiver: heartbeat
+          matchers: [ 'alertname="Watchdog"' ]
+          group_wait: 0s
+          group_interval: 15s
+          repeat_interval: 5m
+        # OUT OF BAND, and the reason is a circularity worth naming. The
+        # `alerting` rule group tells us when Alertmanager abandons
+        # notifications - but the alert saying "Slack delivery is broken" would
+        # be delivered over Slack. For a PARTIAL failure that still works and is
+        # the common case; for a total Slack outage it is self-defeating at
+        # exactly the moment it matters.
+        #
+        # Email is a genuinely independent path: a different vendor (Mailgun,
+        # not Slack), a different protocol (SMTP, not an HTTPS webhook) and a
+        # different Alertmanager integration. And because the rules are PER
+        # INTEGRATION, the two now watch each other - if email starts failing,
+        # AlertmanagerNotificationsFailing{integration="email"} fires and goes
+        # to Slack. Neither path can fail silently behind the other.
+        #
+        # TWO ROUTES, NOT ONE, and the second is not redundant. A child route
+        # that matches SUPPRESSES the parent's receiver even with
+        # `continue: true` - continue only carries on to sibling routes.
+        # Verified with `amtool config routes test`, not assumed: with the email
+        # route alone the alert resolves to `email-oob` and DISAPPEARS from
+        # Slack, which would have quietly moved these alerts off the channel
+        # people actually watch. With both, it resolves to `email-oob,slack`.
+        - receiver: email-oob
+          matchers: [ 'alertname=~"AlertmanagerNotificationsFailing|VMAlertSendingFailed"' ]
+          continue: true
+          group_wait: 0s
+          repeat_interval: 1h
+        - receiver: slack
+          matchers: [ 'alertname=~"AlertmanagerNotificationsFailing|VMAlertSendingFailed"' ]
+        # BACKUPS ALSO GO BY EMAIL, because Slack alone already failed once
+        #. From 2026-09-14 to 09-23 no off-site backup succeeded
+        # anywhere. CNPGWALArchiveFailing and CNPGBackupStale fired critical
+        # the whole time, and every Slack delivery succeeded (0 failed out of
+        # 50-300 notifications a day). Nobody acted, because the channel
+        # carried everything else too and several backup warnings had been
+        # red since before the outage began.
+        #
+        # So email carries only the alerts that mean "we have lost off-site
+        # copies of data", on a separate subject. 12h repeat: this is a
+        # reminder, not paging. Same two-route shape as email-oob above, and
+        # for the same reason: without the Slack sibling the alert would
+        # leave Slack.
+        #
+        # group_by is alertname only: every off-site job lives in its
+        # own namespace, so the default [alertname, namespace] sent one email and
+        # one Slack message PER JOB (six at once when the metric source died).
+        # Now one notification lists every affected job.
+        #
+        # ONE EMAIL A DAY, NOT ONE PER ALERT. The B2 storage cap of
+        # 2026-11-29 fires three of these at once (OffsiteBackupOverdue,
+        # CNPGWALArchiveFailing, CNPGBackupStale), and per-alertname groups on a
+        # 12h repeat sent 35 emails in five days about one outage. The email
+        # route now has ONE group: `group_by: []` puts every alert it matches
+        # into a single group (checked on a local alertmanager 0.35.1: five
+        # alerts, four alertnames, one email-backup group; it does NOT inherit
+        # the root [alertname, namespace]). Not alertgroup: KubeStateMetricsDown
+        # is in the `flux` rule group and the others in `platform`, so that
+        # would still be two emails.
+        #
+        # group_interval 24h, not just repeat_interval. Any change to the
+        # firing set - a new alert, a new instance after a CNPG pod moves, one
+        # alert resolving - is a group change, sent after group_interval, so a
+        # short group_interval re-mails on every reschedule. The cost: once the
+        # group is firing, a change to it reaches email up to 24h late (the
+        # resolve too). The FIRST email of an outage still goes after
+        # group_wait, and Slack below keeps its own fast routing.
+        - receiver: email-backup
+          matchers: [ 'alertname=~"OffsiteBackupOverdue|CNPGWALArchiveFailing|CNPGBackupStale|CNPGBackupMetricsVanished|KubeStateMetricsDown"' ]
+          continue: true
+          group_by: []
+          group_wait: 30s
+          group_interval: 24h
+          repeat_interval: 24h
+        - receiver: slack
+          matchers: [ 'alertname=~"OffsiteBackupOverdue|CNPGWALArchiveFailing|CNPGBackupStale|CNPGBackupMetricsVanished|KubeStateMetricsDown"' ]
+          group_by: ["alertname"]
+    # when kube-state-metrics is down, the alerts that read it are
+    # noise or lies (six "backup overdue" criticals for backups that had all
+    # succeeded). Say it once: KubeStateMetricsDown (critical, routed to
+    # email-backup + slack with the backup alerts) mutes them. The source alert
+    # is loud on purpose: while it fires, backup and Flux supervision is blind.
+    inhibit_rules:
+      - source_matchers: [ 'alertname="KubeStateMetricsDown"' ]
+        target_matchers: [ 'alertname=~"OffsiteBackupOverdue|CronJobPersistentlyFailing|FluxMetricsAbsent"' ]
+      # The warning duplicate: ScrapeTargetDown for KSM itself says the same thing.
+      - source_matchers: [ 'alertname="KubeStateMetricsDown"' ]
+        target_matchers: [ 'alertname="ScrapeTargetDown"', 'job="kube-state-metrics"' ]
+    receivers:
+      # Ping URL is a capability URL (anyone holding it can ping), so it is
+      # mounted from the alertmanager-heartbeat SOPS secret, like Slack below.
+      - name: heartbeat
+        webhook_configs:
+          - url_file: /etc/alertmanager/heartbeat/ping-url
+            send_resolved: true
+      # Out-of-band delivery path for the alerting-path alerts above. Uses the
+      # Mailgun relay that already carries the cluster's outbound mail, so this
+      # needed no new account and no new external dependency - the credential is
+      # the one outline already sends on, copied into monitoring because k8s
+      # Secrets do not cross namespaces. Proven from a pod in THIS namespace
+      # before wiring: connect, STARTTLS, AUTH all succeed against
+      # smtp.eu.mailgun.org:2525.
+      #
+      # auth_username is inline rather than a file because Alertmanager has no
+      # auth_username_file - checked with `amtool check-config`, which rejects
+      # it as an unknown field. The password, which is the actual capability,
+      # stays in the mounted secret. The username on its own cannot send.
+      #
+      # From-address is on notify.example.com because that is the Mailgun
+      # sending domain with SPF and DMARC published; mail from the apex would
+      # have no DMARC policy to consult (the unpublished terraform-strays-2026-08.md).
+      - name: email-oob
+        email_configs:
+          - to: maintainer@example.org
+            from: alerts@notify.example.com
+            smarthost: smtp.eu.mailgun.org:2525
+            auth_username: postmaster@notify.example.com
+            auth_password_file: /etc/alertmanager/smtp/password
+            require_tls: true
+            send_resolved: true
+            headers:
+              subject: '{{ if eq .Status "firing" }}[ALERTING PATH]{{ else }}[RESOLVED]{{ end }} {{ .CommonLabels.alertname }}'
+      # The Slack webhook URL is bound to its channel on the Slack side and
+      # mounted from the alertmanager-slack secret so it never sits in this
+      # ConfigMap in plaintext.
+      - name: email-backup
+        email_configs:
+          - to: maintainer@example.org
+            from: alerts@notify.example.com
+            smarthost: smtp.eu.mailgun.org:2525
+            auth_username: postmaster@notify.example.com
+            auth_password_file: /etc/alertmanager/smtp/password
+            require_tls: true
+            send_resolved: true
+            headers:
+              # The group mixes alertnames, so CommonLabels.alertname is empty:
+              # list each distinct name once instead.
+              subject: '{{ $list := .Alerts.Firing }}{{ if ne .Status "firing" }}{{ $list = .Alerts.Resolved }}{{ end }}{{ $names := "" }}{{ range $list }}{{ if not (match (printf "(^|, )%s(,|$)" .Labels.alertname) $names) }}{{ if $names }}{{ $names = printf "%s, %s" $names .Labels.alertname }}{{ else }}{{ $names = .Labels.alertname }}{{ end }}{{ end }}{{ end }}{{ if eq .Status "firing" }}[BACKUP]{{ else }}[RESOLVED]{{ end }} {{ $names }} ({{ $list | len }} alerts)'
+      - name: slack
+        slack_configs:
+          - api_url_file: /etc/alertmanager/slack/webhook-url
+            send_resolved: true
+            title: '{{ if eq .Status "firing" }}:rotating_light:{{ else }}:white_check_mark:{{ end }} [{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}'
+            text: >-
+              {{ range .Alerts }}*{{ .Labels.alertname }}* {{ .Annotations.summary }}{{ "\n" }}{{ .Annotations.description }}{{ "\n" }}{{ end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  annotations:
+    # Prune would delete the volume with the claim (local-path reclaimPolicy: Delete).
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: alertmanager } }
+  template:
+    metadata: { labels: { app: alertmanager } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.35.1
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+            - --web.external-url=https://alerts.example.com
+          ports: [{ containerPort: 9093 }]
+          # /-/ready (config loaded), not /-/healthy (process up).
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9093
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - { name: config, mountPath: /etc/alertmanager }
+            - { name: data, mountPath: /alertmanager }
+            - { name: slack, mountPath: /etc/alertmanager/slack, readOnly: true }
+            - { name: heartbeat, mountPath: /etc/alertmanager/heartbeat, readOnly: true }
+            - { name: smtp, mountPath: /etc/alertmanager/smtp, readOnly: true }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+      volumes:
+        - { name: config, configMap: { name: alertmanager-config } }
+        - { name: data, persistentVolumeClaim: { claimName: alertmanager } }
+        - { name: slack, secret: { secretName: alertmanager-slack } }
+        - { name: heartbeat, secret: { secretName: alertmanager-heartbeat } }
+        - { name: smtp, secret: { secretName: alertmanager-smtp } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: monitoring
+spec:
+  selector: { app: alertmanager }
+  ports: [{ name: http, port: 9093, targetPort: 9093 }]
+---
+# Basic auth on the INGRESS only, not --web.config.file: that would also gate the
+# in-cluster clients (vmalert --notifier.url, Flux Provider in
+# clusters/prod/notifications.yaml), which carry no credentials, and stop every
+# alert. Chained after traefik-internal-allow so non-allowlisted sources are
+# refused before the bcrypt comparison.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: alertmanager-auth
+  namespace: monitoring
+spec:
+  basicAuth:
+    secret: alertmanager-basicauth
+    realm: alertmanager
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/private-key-size: "384"
+    cert-manager.io/private-key-rotation-policy: Always
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-internal-allow@kubernetescrd,monitoring-alertmanager-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{ hosts: [alerts.example.com], secretName: alertmanager-tls }]
+  rules:
+    - host: alerts.example.com
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: alertmanager, port: { number: 9093 } } } }

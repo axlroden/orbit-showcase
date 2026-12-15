@@ -1,0 +1,65 @@
+# The infrastructure tree, in three layers. Each layer is a parent that
+# renders only the ks.yaml files of its children; the children are the Flux
+# Kustomizations that apply the manifests. `wait: true` on a parent means the
+# parent is Ready only when every child is, so `dependsOn: infra-configs`
+# still means "all of infrastructure is up".
+#
+# Chain: infra-sources -> infra-controllers -> infra-configs -> apps.
+---
+# Chart sources (OCIRepository / HelmRepository) for every HelmRelease in the
+# estate, in flux-system. First, so a controller's chart can be fetched before
+# its HelmRelease is applied.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-sources
+  namespace: flux-system
+spec:
+  serviceAccountName: reconciler-sources
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./infrastructure/sources
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-controllers
+  namespace: flux-system
+spec:
+  serviceAccountName: reconciler-ks-parent
+  dependsOn:
+    - name: infra-sources
+  interval: 1h
+  retryInterval: 2m
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./infrastructure/controllers
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-configs
+  namespace: flux-system
+spec:
+  serviceAccountName: reconciler-ks-parent
+  dependsOn:
+    - name: infra-controllers
+  interval: 1h
+  retryInterval: 2m
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./infrastructure/configs
+  prune: true
+  wait: true

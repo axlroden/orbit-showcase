@@ -1,0 +1,13 @@
+# meridian installer media builder.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-builder
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/builder
+  dependsOn:
+    - name: infra-scheduling
+    - name: infra-local-path-provisioner
+    - name: infra-garage
+  wait: true

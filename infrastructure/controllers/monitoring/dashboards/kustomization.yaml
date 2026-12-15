@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+configMapGenerator:
+  - name: dash-platform
+    files: [platform-overview.json]
+  - name: dash-services
+    files: [services.json]
+  - name: dash-nova
+    files: [nova.json]
+  - name: dash-edge
+    files: [edge-traefik.json]
+  - name: dash-ci-runners
+    files: [ci-runners.json]

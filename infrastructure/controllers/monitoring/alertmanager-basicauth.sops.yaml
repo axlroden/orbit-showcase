@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: alertmanager-basicauth
+    namespace: monitoring
+type: Opaque
+stringData:
+    users: ENC[AES256_GCM,data:vhG91hF8OqYf9A==,iv:BTUOzO/zmWdAvuLmm5g6pOnV4XWvhT6fQkUxwBEmxnM=,tag:UE/3veHLrVk7KAozhiwIxw==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBCRTV6OGpndWs0UUk5TWdX
+            b0FoMStVaGQxNWFxU2F0Q0d5UVJwVmJwTlQ0Cm1zNkVjQnROeWNKWlByYy91dHdJ
+            K1JrU1hSUCs2Q285ZkVEU1Y5eFd0YlkKLS0tIFFCdmRYUmZodHgwQmtlK2xwOFR4
+            YUI5VExRanYyNmljS3VMcG1vTVRZeDQKgGpv4bzVh1v+MFOFR14DyfrtHaqLKijZ
+            lGpHummx6JfOZDRwUK1aYy7EimeZo/yUP+omnX9+1Ou3socWeBMR1Q==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:YrizwKNscKSrwJtK6M9vezSd+hhGQN4W3ZGKGKg13oRED0abdojunZiEFRp3Esw+0b1BXhvrLKn3WAVjDt7dQegn6SvozAIVtrS8TZPOggoovY0um66f0ZzUYI4vlihiuMcly1bgQSdPOhQ9HBHEabm+qX9yqu3/51NN5r3OJ2M=,iv:1F/CKhzZMVRMx3alMWLrtQYirdFn+1AF7h9RqJQNIb4=,tag:Ibk54puvZUQI+8eQLxwY8A==,type:str]
+    version: 3.13.3

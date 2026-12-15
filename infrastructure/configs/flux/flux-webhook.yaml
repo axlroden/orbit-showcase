@@ -1,0 +1,79 @@
+# Push-to-live fast path: app CI POSTs here after pushing an image, triggering an
+# immediate ImageRepository scan instead of waiting out the registry poll.
+# The `generic` receiver validates nothing; the only guard is the URL, whose
+# /hook/<digest> path derives from flux-webhook-token, so treat the full URL as a
+# secret (FLUX_WEBHOOK_URL in each app repo's Actions secrets). Leak impact: forced
+# ghcr rescans.
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Receiver
+metadata:
+  name: images
+  namespace: flux-system
+spec:
+  type: generic
+  secretRef:
+    name: flux-webhook-token
+  # One shared receiver for all app images; scans are cheap.
+  resources:
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageRepository
+      name: nova
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageRepository
+      name: beacon
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageRepository
+      name: comet
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageRepository
+      name: almanac
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageRepository
+      name: liftoff
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: flux-webhook
+  namespace: flux-system
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/private-key-size: "384"
+    cert-manager.io/private-key-rotation-policy: Always
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [flux-webhook.example.com]
+      secretName: flux-webhook-tls
+  rules:
+    - host: flux-webhook.example.com
+      http:
+        paths:
+          # notification-controller 404s everything but the digest path.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: webhook-receiver
+                port:
+                  number: 80
+---
+# GitHub push webhook so source-controller fetches new commits in seconds (the
+# 1m GitRepository poll stays as fallback). Unlike the generic receiver, this one
+# verifies the GitHub HMAC signature.
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Receiver
+metadata:
+  name: orbit-git
+  namespace: flux-system
+spec:
+  type: github
+  events: ["ping", "push"]
+  secretRef:
+    name: flux-github-webhook-token
+  resources:
+    - apiVersion: source.toolkit.fluxcd.io/v1
+      kind: GitRepository
+      name: flux-system

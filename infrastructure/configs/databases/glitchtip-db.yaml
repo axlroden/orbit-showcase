@@ -1,0 +1,12 @@
+# GlitchTip database on nova-db (owner = the managed glitchtip role); it runs its
+# own migrations as owner.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: glitchtip
+  namespace: nova
+spec:
+  name: glitchtip
+  owner: glitchtip
+  cluster:
+    name: nova-db

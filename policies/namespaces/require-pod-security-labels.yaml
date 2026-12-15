@@ -1,0 +1,41 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-pod-security-labels
+  annotations:
+    policies.kyverno.io/title: Namespaces declare a Pod Security level
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Every namespace sets pod-security.kubernetes.io/enforce, so the level a namespace
+      runs at is written in git and not inherited from the node's admission default.
+      The three built-in namespaces Flux does not manage are skipped.
+spec:
+  validationActions:
+  - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - namespaces
+  matchConditions:
+  - name: not-built-in
+    expression: >-
+      !(object.metadata.name in ['default', 'kube-node-lease', 'kube-public'])
+  validations:
+  - expression: >-
+      has(object.metadata.labels) && 'pod-security.kubernetes.io/enforce' in object.metadata.labels
+      && object.metadata.labels['pod-security.kubernetes.io/enforce'] in ['privileged',
+      'baseline', 'restricted']
+    message: >-
+      The namespace must set pod-security.kubernetes.io/enforce to privileged, baseline
+      or restricted.

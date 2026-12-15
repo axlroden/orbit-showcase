@@ -1,0 +1,32 @@
+# Extends gitleaks' default rules. The allowlists below cover the two published
+# demo keys (the only allowlists matched on a path alone, because each key is the
+# whole file) and the two false-positive shapes the tree produces, each matched on
+# the line. The fixture allowlist has no paths on purpose: gitleaks 8.30 lets a path
+# match suppress a finding even under condition = "AND", which would hide every
+# finding under tests/.
+title = "orbit gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The published demo age key: it decrypts only the placeholder Secrets outside clusters/local (demo/README.md)."
+paths = ['''(^|/)demo/age\.agekey$''']
+
+[[allowlists]]
+description = "The laptop demo cluster's published age key: it decrypts only the throwaway demo Secrets under clusters/local (clusters/local/README.md). This path only: the same key anywhere else is a finding."
+paths = ['''^clusters/local/demo-age-key\.txt$''']
+
+[[allowlists]]
+description = "A Kubernetes secretKeyRef names the KEY of a Secret (NOVA_X_SEAL_KEY), not a value."
+regexTarget = "line"
+regexes = [
+  '''key:\s*[A-Z][A-Z0-9_]*\s*(\}|$)''',
+]
+
+[[allowlists]]
+description = "Test fixture that proves a password is never logged; the value is a placeholder by design."
+regexTarget = "line"
+regexes = [
+  '''GW_PASSWORD='p4ss-w0rd-that-must-never-be-logged\'''',
+]

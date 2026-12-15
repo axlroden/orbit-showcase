@@ -1,0 +1,39 @@
+# Bootstrap objects for the demo cluster, applied by scripts/demo/up.sh after
+# `flux install`. Not part of clusters/local/kustomization.yaml: the registry
+# address below is a placeholder the script replaces with the address of the
+# throwaway registry container for this run.
+#
+# `flux bootstrap` needs a Git host and a token; this path needs neither. The
+# working tree is pushed as an OCI artifact (`flux push artifact`) to a
+# registry container on the cluster's own Docker network, and Flux pulls it.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: orbit-demo
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: oci://registry.demo.invalid:5000/orbit
+  # Plain HTTP: the registry is local to the Docker network and holds a copy
+  # of a public repository.
+  insecure: true
+  ref:
+    tag: demo
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: flux-system
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 30s
+  path: ./clusters/local
+  prune: true
+  sourceRef:
+    kind: OCIRepository
+    name: orbit-demo
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

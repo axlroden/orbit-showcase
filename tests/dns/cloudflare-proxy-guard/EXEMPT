@@ -1,0 +1,37 @@
+# Origin-pointing Cloudflare records that are proxied=false ON PURPOSE - both
+# the A/AAAA kind and the CNAME-to-our-own-load-balancer kind (check.py treats
+# the LB hop as origin-pointing when the pool's origins are var.controlplane_ipv4s).
+#
+# Format:  <cloudflare_dns_record resource name> :: <mechanism reason>
+#
+# The reason must be the MECHANISM, not the category - we have twice named
+# membership ("captive portal", "it's the maintainer's") where the mechanism was what made
+# the case decidable. An entry naming a record that is no longer an
+# origin-pointing record is an error, not a leftover: the check flags it.
+#
+# EVERY REASON HERE IS ABOUT PROXYING, and that is the only question this file
+# answers. Whether a record points at the load balancer or at a single node is a
+# different decision with a different mechanism, and it lives in
+# terraform/dns.tf (local.walled_garden_hosts) - currently empty, but
+# the mechanism can hold a future name back again without touching this file.
+
+hotspot_login :: WALLED GARDEN. A captive portal only works if the gateway lets an UNAUTHENTICATED client reach the portal host before it has any access, so this host must be in the gateway's pre-auth allowlist. Proxy it and the allowlist has to cover ALL of Cloudflare's IP space for unauthenticated guests, which opens the walled garden to every site hosted on Cloudflare. That is a security REGRESSION, not a trade-off - it must stay direct. Permanent.
+
+portal_wildcard :: WALLED GARDEN, same mechanism as hotspot_login: unauthenticated captive-portal clients must reach *.portal directly before authenticating, and proxying would require allowlisting all Cloudflare space pre-auth. Permanent.
+
+demo_portal_wildcard :: WALLED GARDEN, same mechanism: unauthenticated demo-portal clients must reach *.demo-portal directly. Permanent.
+
+portal_app :: WALLED GARDEN, same mechanism as hotspot_login - portal.example.com and demo-portal.example.com must be reachable directly by an unauthenticated guest, and proxying them would mean allowlisting all of Cloudflare's space pre-auth. Permanent. (Separately, and for a DIFFERENT reason, this resource is what local.walled_garden_hosts in terraform/dns.tf populates when a name has to be held back from the load balancer - empty as of ticket, so it currently selects nothing, but the resource stays declared for the next name that needs it.)
+
+app :: PROVISIONAL, not permanent. It SHOULD be proxied=true for Cloudflare WAF/DDoS on its own traffic - and doing so would NOT hide the origin (the walled-garden records above leak this same var.ingress_ipv4 regardless), so it is a protection gain, not IP hiding. Not flipped here because turning on the proxy changes how production traffic flows and that is an owner action, not a QA edit. Remove this line when it is flipped.
+
+lb_underlay :: WALLED GARDEN, INHERITED FROM EVERY NAME THAT CNAMEs HERE - and that is a stronger reason than the individual entries above, not a weaker one. lb.example.com is the CNAME target of login, portal, demo-portal, *.portal and *.demo-portal, so whatever this name finally resolves to IS what an unauthenticated captive-portal client dials. Proxying the underlay would put Cloudflare's whole IP space behind those five names the moment the underlay took over - the exact regression hotspot_login's entry describes, arriving on the one day the load balancer is not answering and nobody is looking. Separately: the load balancer this underlays is itself DNS-only (a cloudflare_load_balancer cannot set proxied together with ttl - lb.tf), so a proxied underlay would not be dormant at all, it would change how traffic flows the instant it activated. Permanent.
+
+k8s_underlay :: RAW TLS ON :6443, WHICH CLOUDFLARE'S PROXY CANNOT CARRY AT ALL. This underlays the Talos/Kubernetes API endpoint, and lb.tf states the same mechanism for why its load balancer is DNS-only: Cloudflare proxies HTTP(S) on a fixed port set, not the apiserver's port, so a proxied record here would not degrade kubectl and talosctl, it would break them outright - including the node-join flow. Not a trade-off with a WAF upside on the other side; there is no proxied version of this endpoint to choose. Permanent.
+
+garage_web_wildcard :: PROVISIONAL, not permanent. It SHOULD be proxied=true for WAF/DDoS, but is BLOCKED on a measurement: *.web fronts Garage S3 web, and Cloudflare imposes request/response size limits on proxied traffic, so proxying could break large-object serving. Measure the largest object actually served against Cloudflare's proxied limit before flipping, or it trades an unhidden IP for a broken download. Owner action + measurement. Remove this line when resolved.
+
+liftoff_wildcard :: PROVISIONAL, SAME AS app. *.liftoff.example.com is liftoff's per-session KVM origins, served by the same Traefik route and oauth2-proxy as liftoff.example.com, which is an `app` record; proxying one and not the other would split one application across two traffic paths (and two TLS terminations) for no gain. It flips to proxied=true when `app` does, in the same change. Remove this line then.
+
+hub :: RAW UDP WIREGUARD ON :51822, WHICH CLOUDFLARE'S PROXY CANNOT CARRY AT ALL. Every gateway dials this name as its WireGuard endpoint (the unpublished ha-plan.md item 2 step 1); the proxy carries HTTP(S) on a fixed port set and nothing else, so a proxied record here would not weaken the tunnel, it would break every gateway's only path to RADIUS and nova outright. Same mechanism as k8s_underlay. Permanent.
+hub2 :: RAW UDP WIREGUARD ON :51822, WHICH CLOUDFLARE'S PROXY CANNOT CARRY AT ALL. The second WireGuard hub's endpoint, the same mechanism and the same reason as hub above: a proxied record would break the only path of every gateway that dials hub 2. Permanent.

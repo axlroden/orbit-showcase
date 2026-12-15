@@ -1,0 +1,14 @@
+# Nightly base backup of nova-db to B2 (WAL archiving is continuous). Restore: a
+# new Cluster with bootstrap.recovery on the same barmanObjectStore.
+# Nightly on purpose: this is the product DB's only off-site PITR chain and bases
+# are tiny; weekly would trade a 7-day WAL replay for megabytes.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: nova-db-nightly
+  namespace: nova
+spec:
+  schedule: "0 30 3 * * *" # 03:30 daily (6-field cron, seconds first)
+  backupOwnerReference: self
+  cluster:
+    name: nova-db

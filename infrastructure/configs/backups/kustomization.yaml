@@ -1,0 +1,15 @@
+# Everything that copies data off the cluster. The backup-coverage check that
+# proves every Postgres cluster has declared its backup moved to ../checks.
+# The unpublished disaster-recovery.md is the narrative.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - nova-db-backup-creds.sops.yaml
+  - nova-db-backup.yaml
+  - offsite-backup-b2.sops.yaml
+  - offsite-backup-b2-nova.sops.yaml
+  - offsite-backup-b2-zabbix.sops.yaml
+  - offsite-backup.yaml
+  - nova-dump-garage-stopgap.yaml
+  - pg-dump-offsite.yaml
+  - zabbix-dump-offsite.yaml

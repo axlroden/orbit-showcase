@@ -1,0 +1,273 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: orbit-actions-runner-set
+  namespace: actions-runners-orbit
+spec:
+  interval: 30m
+  # Was suspend: true since this release's creation (1b55fb2) pending
+  # orbit-ci-never-starts-so-nothing-gates-orbit: the namespace/quota/secret
+  # were scaffolded ahead of the scale set actually running, and nothing here
+  # was ever consumed - orbit's own workflows (validate.yml) still requested
+  # ubuntu-latest, a GitHub-hosted runner this org has had no usable minutes
+  # for since the billing block, so every check failed in ~2s with steps=0
+  # before a runner was ever assigned, unrelated to whether this release was
+  # suspended. Flipped live alongside that workflow fix (same PR) rather than
+  # separately, since one without the other still gates nothing.
+  suspend: false
+  chartRef:
+    kind: OCIRepository
+    name: gha-runner-scale-set
+    namespace: flux-system
+  values:
+    githubConfigUrl: https://github.com/example-org/orbit
+    githubConfigSecret: orbit-actions-runner-github-app
+    runnerScaleSetName: orbit-repo-runners
+    minRunners: 0
+    maxRunners: 4
+    controllerServiceAccount:
+      namespace: actions-runner-system
+      name: actions-runner-controller-gha-rs-controller
+    listenerTemplate:
+      spec:
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: In
+                      values: [node-3, node-4]
+        tolerations:
+          - key: actions-runner
+            operator: Equal
+            value: "true"
+            effect: NoSchedule
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile: { type: RuntimeDefault }
+        containers:
+          - name: listener
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
+    template:
+      metadata:
+        labels:
+          app.kubernetes.io/part-of: actions-runners
+          app.kubernetes.io/name: orbit-actions-runners
+      spec:
+        affinity:
+          # node-2 is OVERFLOW for this pool, on the terms ticket set
+          # for the nova pools (board decision the maintainer, ticket; extended to
+          # orbit-repo-runners by the maintainer, 2026-11-03). The two runner nodes sit
+          # at 99% of their memory requested, so the split merge gate's legs
+          # queued for a runner while ksr-n44 had 80% unrequested. required:
+          # the three nodes; preferred: the two runner nodes, so the hub takes
+          # only what they cannot. orbit-runner-overflow (below) never
+          # preempts, so production pods on the hub always win. This pool has
+          # no containerMode and nothing privileged; orbit-docker-runners, the
+          # dind pool, stays off ksr-n44. The unpublished runner-hub-overflow check holds every
+          # term of this.
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: In
+                      values: [node-3, node-4, node-2]
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: In
+                      values: [node-3, node-4]
+          # PREFERRED, not required - and the difference is the whole ceiling
+          # on this org's CI throughput.
+          #
+          # `app.kubernetes.io/part-of: actions-runners` is carried by EVERY
+          # scale set's runner pods, and nodeAffinity above admits exactly two
+          # nodes. So a REQUIRED anti-affinity on that label at hostname
+          # topology is not "spread this pool's runners out" - it is a hard cap
+          # of TWO runner pods, no matter what any maxRunners says.
+          #
+          # CORRECTION to #112's commit message, which called that cap
+          # "estate-wide ... for nova, nova-image, orbit and orbit-image
+          # COMBINED". It was PER-POOL - two apiece, each on its own
+          # account. A podAffinityTerm carrying neither `namespaces` nor
+          # `namespaceSelector` applies to the scheduling pod's OWN namespace
+          # only, which `kubectl explain` on that field states verbatim, and no
+          # term here carries either. Observed while every pool was still
+          # required: an orbit-image runner scheduled onto node-4 while
+          # an orbit-repo runner had been Running there for 25 minutes.
+          #
+          # Nothing to undo - `preferred` is right either way - but the
+          # estate-wide version predicts that a NEW scale set steals slots from
+          # the existing ones, and it does not. ticket's separate dind pool
+          # and the eight pools added since all depend on that being false.
+          #
+          # Measured 2026-09-03, after #106 raised orbit's maxRunners to 4
+          # and #108 funded the quota for it: two runners Running (one per
+          # node) and two Pending for 20 minutes, with the quota showing
+          # 4 of 5 pods admitted - so it was never quota. The scheduler said
+          # so plainly:
+          #   0/3 nodes are available: 1 node(s) didn't match Pod's node
+          #   affinity/selector, 2 node(s) didn't match pod anti-affinity rules
+          #
+          # Preferred with a high weight keeps the actual intent - the
+          # scheduler still fills both nodes before doubling up on either -
+          # while letting the third and fourth runner land instead of
+          # sitting Pending, holding a scale-set slot and a quota reservation
+          # for nothing.
+          #
+          # Capacity for doubling up, same day, `kubectl describe node`, on
+          # the REQUESTS numbers the scheduler admits against: node-3
+          # 19% cpu / 57% memory, node-4 19% cpu / 56% memory, on 8
+          # cpu each. A runner declares 100m/256Mi here, so a second one per
+          # node is not close to a constraint.
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/part-of: actions-runners
+                  topologyKey: kubernetes.io/hostname
+        tolerations:
+          - key: actions-runner
+            operator: Equal
+            value: "true"
+            effect: NoSchedule
+        priorityClassName: orbit-runner-overflow
+        automountServiceAccountToken: false
+        restartPolicy: Never
+        securityContext:
+          runAsNonRoot: true
+          # Like-for-like with nova-release.yaml: the image's USER is the
+          # named "runner" (confirmed uid=1001, gid=1001 by running the
+          # exact pinned digest), not numeric, so kubelet cannot verify
+          # runAsNonRoot without an explicit runAsUser.
+          runAsUser: 1001
+          runAsGroup: 1001
+          seccompProfile: { type: RuntimeDefault }
+        containers:
+          - name: runner
+            image: ghcr.io/actions/actions-runner:2.338.2@sha256:759a1d94a15b05941aba5196974ff43fe15b4cbba29b694b35cbc32a1166b232
+            # Like-for-like with nova-release.yaml: without this the image's
+            # own default CMD (bare /bin/bash) is the only process, exiting
+            # in well under a second with zero output.
+            command: ["/home/runner/run.sh"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
+            # requests sized from OBSERVED PEAK USAGE, not the limit and not a
+            # round guess. Queried live against VictoriaMetrics
+            # (vm-victoria-metrics-single-server.monitoring, 2026-09-04):
+            #   max(max_over_time(container_memory_working_set_bytes{
+            #     namespace="actions-runners-orbit",
+            #     pod=~"orbit-repo-runners.*", container="runner"}[7d]))
+            #   max(max_over_time(rate(container_cpu_usage_seconds_total{...}
+            #     [5m])[7d:]))
+            # 7-day peak: ~1.57 cpu / ~823Mi. This confirms, rather than
+            # supersedes, the same gap ticket first found (stale worktree
+            # fix/cos-44-docker-and-runner-requests, commit f339e483):
+            # VictoriaMetrics measured over a shorter window then read ~1.45
+            # cpu / ~766Mi peak against these same 100m/256Mi requests - the
+            # numbers moved slightly but the finding is identical two windows
+            # apart. requests below (1500m -> 1600m/900Mi) sit just above the
+            # fresh peak, not at the 2 cpu/2Gi limit - a runner declaring
+            # 100m/256Mi while actually using up to 1.57 cpu/823Mi means the
+            # scheduler has been packing this pool's two nodes far past what
+            # it believes it reserved. quota.yaml's requests.cpu/requests.memory
+            # are raised in the same commit - they are derived from this
+            # container's own declared requests x 5 pods (see that file's
+            # comment), so this request rising without the quota following
+            # would leave the quota admitting less than a single runner pod
+            # plus turnover headroom needs, denying pod creation at
+            # admission rather than sizing it correctly.
+            #
+            # limits.cpu 2 -> 3. 7-day peak throttle RATIO, measured
+            # 2026-09-06 against vm-victoria-metrics-single-server.monitoring:
+            #   max(max_over_time((
+            #     rate(container_cpu_cfs_throttled_periods_total{
+            #       namespace="actions-runners-orbit",container="runner"}[5m])
+            #    /rate(container_cpu_cfs_periods_total{
+            #       namespace="actions-runners-orbit",container="runner"}[5m])
+            #   )[7d:]))                                   = 0.9906  (903 samples)
+            #
+            # READ THE RATIO, NOT A CPU PEAK, and this container is why. The
+            # matching rate(container_cpu_usage_seconds_total[5m]) peak is
+            # 1.98 cpu, which looks like a container comfortably under a
+            # 2-cpu cap and is nothing of the kind - it is the cap read back.
+            # A container pinned at its limit has no observable peak, so the
+            # cpu figure CANNOT distinguish "needs 1.98" from "needs 6 and is
+            # being held at 2". The ratio can, because it divides two counters
+            # over one window.
+            #
+            # BUT THAT PEAK DOES NOT SAY THIS RUNNER IS PINNED, AND THE FIRST
+            # VERSION OF THIS COMMENT CLAIMED IT DID ("2 cpu is not a ceiling
+            # this container rarely touches, it is the operating point it sits
+            # on"). That claim was wrong, and wrong in a way the query cannot
+            # show you: `max(max_over_time(...))` is a ONE-SAMPLE statistic. It
+            # reports the single worst 5-minute bucket in 7 days and says
+            # nothing about the other 643. Evaluated at a 5m step over the same
+            # window, this series (max across pods, so the worst pod at each
+            # moment) is:
+            #
+            #   buckets where the series exists   644
+            #   buckets with ratio > 0.90           1     <- the 0.9906 above
+            #   buckets with ratio > 0.20           3
+            #   median ratio                        0.0
+            #   p90 ratio                           0.0065
+            #
+            # So orbit's runner is NOT throttled in ordinary operation; it hit
+            # the ceiling once. The 2 -> 3 raise stays, because a CFS ceiling
+            # reserves nothing and costs no node capacity (see below) and that
+            # one bucket is plausibly a `verify` critical path - but it is
+            # SPECULATIVE HEADROOM, not a measured pin, and it must not be
+            # cited as evidence of demand above 2 cpu. beacon (median 0.88) and
+            # nova's $job (median 0.22, p90 0.77) are the genuinely pinned
+            # containers; this one rode along on a peak.
+            # See apps/actions-runners/README.md, "Sizing a pool from metrics:
+            # four traps".
+            #
+            # WHY THE LIMIT MOVES AND THE REQUEST DOES NOT. limits.cpu is a
+            # CFS ceiling that reserves nothing - the scheduler admits on
+            # requests - so this buys headroom without costing node capacity,
+            # which is the whole reason ticket took this option over more
+            # hardware. The two runner nodes are 7.95 cpu allocatable each,
+            # so 4 concurrent runners x 3 is deliberately NOT fundable as a
+            # reservation and is not being funded as one; contention between
+            # co-scheduled runners is bounded by the 1600m requests, which is
+            # what CFS shares out under pressure. Requests stay exactly where
+            # ticket/PR #190 measured them.
+            #
+            # THIS IS A TEST, AND IT OWES AN AFTER-MEASUREMENT - BUT NOT OF
+            # THE PEAK. Re-running `max(max_over_time(...))` a day from now
+            # would report ~0.99 again off a single bucket and read as "no
+            # improvement, buy hardware", which for this container would be a
+            # hardware argument built on one 5-minute sample. Compare the
+            # DISTRIBUTION against the baseline above instead:
+            #
+            #   count_over_time((max(<ratio>) > 0.90)[1d:5m])   was 1 / 644
+            #   quantile_over_time(0.5, (max(<ratio>))[1d:5m])  was 0.0
+            #   quantile_over_time(0.9, (max(<ratio>))[1d:5m])  was 0.0065
+            #
+            # For THIS pool the honest outcome is most likely "no change,
+            # because there was nothing to fix". Only a median that stays high
+            # at a 3-cpu ceiling is a hardware argument (option 1), and
+            # that is a board decision, not a unilateral raise.
+            # Request lowered 2026-09-27 (shape, orbit#280): in
+            # containerMode kubernetes the job pod is created with the
+            # runner's nodeName, so the kubelet admits it against the
+            # requests already on THAT node and rejects it outright
+            # (OutOfcpu, phase Failed, the job red) instead of queueing.
+            # With every pool's runner reserving its solo peak, a night of
+            # parallel merges reached 7330m of 7950m reserved on one node
+            # while actual usage sat at 5-22%. The request is the sustained
+            # draw the node must fund; the peak is still funded by the
+            # unchanged limit. Half the measured peak is the reservation.
+            resources:
+              requests: { cpu: 800m, memory: 900Mi }
+              limits: { cpu: 3, memory: 2Gi, ephemeral-storage: 4Gi }

@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: nova-db-backup-s3
+    namespace: nova
+type: Opaque
+stringData:
+    ACCESS_KEY_ID: ENC[AES256_GCM,data:a3nBKrEN5Y/wxlEJcpY2gEHC,iv:FxrNGD7r0IZt0qqDCgL+P2vrsJQQfs/qy7na+7AB/Cs=,tag:umqImf01uYHkErL/9bpFdg==,type:str]
+    ACCESS_SECRET_KEY: ENC[AES256_GCM,data:5p0zTGYXLNrOCmA5LyW/2VXSS0qKSg==,iv:RUmENSP87Ogb1IIyumbBpV9JF2cX6U2gV/ZoV3zcFtk=,tag:RippcJF/PKAxM0b+26a3mQ==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxdnJRc21EdFVEL2NmWUF0
+            LzhhSkgwTW9tSUZTR2ZUMnc1b0krZ21LMHpVCmdtUVBZcE42K21MMWsvdy9sVDk0
+            K3JqZHRFbXk0TEZ0WDJuRHBBazVhT28KLS0tIDdpbllya2x2L3JSblk3MVFWVFVH
+            eFg4SHR5NDZ5dFZQOXZYZVJFZWNlbzAKlH1p0SF7HEHruNGBn/1Zk1tNOk3nlaaC
+            z8TnAYZhDHW1KgyG1n4g8yWcEn3OlwmdrX5wO0s6tbHfAzozosT4iQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:03Z"
+    mac: ENC[AES256_GCM,data:QKhNTUoJl57eqeJRwXMN1QMVsz/NJezFWa3uWvt1orDrlHSQPvQ0BM3bqX/wMRlYajDkZx2f93wJA1WB9Ys9CvzV0vxGZcVVcVX30wauGhGVQHBhXEz5uGa0ApsdmDy6N5vL95FLkn8sUVIOmsI3H2YFDSyAjlQRMRKrToCmOOs=,iv:Mh0fvyOAy1xHHd/S7hHvUIq+2dH1j7jy8WfcWd7jVeg=,tag:ZGD3UUQ9ahAWcmA5JDwWtw==,type:str]
+    version: 3.13.3

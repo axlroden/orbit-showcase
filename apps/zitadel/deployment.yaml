@@ -1,0 +1,146 @@
+# ZITADEL IdP (OIDC/OAuth2 + SAML): one container, v4 core with the bundled legacy login
+# (LOGINV2_REQUIRED=false). TLS ends at Traefik; the pod speaks h2c on 8080 (Service carries
+# serversscheme:h2c). DB is the shared nova-db (managed role + Database `zitadel`).
+# Runs `zitadel start` only: init and setup (migrations) are the zitadel-setup Job
+# (setup-job.yaml), which each pod waits for. ZITADEL keeps all shared state in Postgres and
+# no cache connector is configured, so replicas need no coordination (upstream "Update and
+# Scale ZITADEL"). nova console login is SSO-only, so this is two replicas on different nodes
+# with a PDB: a node drain or a rollout no longer locks the NOC out.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zitadel
+  namespace: zitadel
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: zitadel
+  template:
+    metadata:
+      labels:
+        app: zitadel
+    spec:
+      serviceAccountName: zitadel
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # One replica per node, as nova-api: a preferred anti-affinity lost to free-memory scoring
+      # and put both on node-2, so losing that node took SSO down. DoNotSchedule is safe
+      # at 2 replicas on 3 nodes with maxSurge 1; nodeTaintsPolicy Honor drops a cordoned node
+      # from the count, so a roll during a drain still places its surge pod.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: zitadel
+          # Count only this ReplicaSet's pods: with old and new counted together, a rollout
+          # while a node is down could put both new pods on one node.
+          matchLabelKeys: [pod-template-hash]
+      initContainers:
+        # Waits until job/zitadel-setup has completed for THIS pod's image and zitadel-env
+        # ConfigMap, so a new version never serves on a database its setup has not migrated.
+        # Unbounded on purpose: a failed setup leaves new pods here while the old ones serve,
+        # and the zitadel Kustomization's health check reports it.
+        # A pod of an OLDER ReplicaSet that is still serving (has an available pod) passes: its
+        # version's setup already ran, and after a failed upgrade the Job names the new
+        # version, so an evicted old pod's replacement would otherwise wait forever while the
+        # old version is all that serves. "Still serving" keeps out a superseded ReplicaSet
+        # whose own setup never succeeded (a failed v2 overtaken by v3): it never had one.
+        - name: wait-for-setup
+          image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-eu", "-c"]
+          args:
+            - |
+              pod="$(kubectl get pod "$POD_NAME" -o jsonpath='{.metadata.ownerReferences[0].name} {.spec.containers[?(@.name=="zitadel")].image} {.spec.containers[?(@.name=="zitadel")].envFrom[*].configMapRef.name}')"
+              rs="${pod%% *}"; want="${pod#* }"
+              while :; do
+                rev='{.metadata.annotations.deployment\.kubernetes\.io/revision}'
+                mine="$(kubectl get replicaset "$rs" -o jsonpath="$rev {.status.availableReplicas}" 2>/dev/null || true)"
+                newest="$(kubectl get deployment zitadel -o jsonpath="$rev" 2>/dev/null || true)"
+                set -- $mine
+                # Unreadable revisions fail the test and fall through to waiting: the safe side.
+                if [ "${1:-}" -lt "$newest" ] 2>/dev/null && [ "${2:-0}" -ge 1 ]; then
+                  echo "replicaset $rs is revision $1 with $2 available, deployment is at $newest: an older, serving version whose setup already ran"
+                  exit 0
+                fi
+                got="$(kubectl get job zitadel-setup -o jsonpath='{.spec.template.spec.containers[?(@.name=="setup")].image} {.spec.template.spec.containers[?(@.name=="setup")].envFrom[*].configMapRef.name} {.status.succeeded}' 2>/dev/null || true)"
+                [ "$got" = "$want 1" ] && exit 0
+                echo "waiting for job/zitadel-setup to complete for '$want' (job: '$got')"
+                sleep 5
+              done
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          securityContext:
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: zitadel
+          image: ghcr.io/zitadel/zitadel:v4.20.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - start
+            - --masterkeyFromEnv
+            - --tlsMode
+            - external
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: zitadel-env # zitadel.env, shared with the setup Job
+            # ZITADEL_MASTERKEY (32 chars, permanent), DB user password (must match the zitadel-db-role secret: rotate together), first-admin password.
+            - secretRef:
+                name: zitadel-app
+          startupProbe:
+            httpGet:
+              path: /debug/ready
+              port: 8080
+            periodSeconds: 5
+            # Migrations are the Job's now; this only covers start-up after the gate (~3min ceiling).
+            failureThreshold: 40
+          livenessProbe:
+            httpGet:
+              path: /debug/healthz
+              port: 8080
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /debug/ready
+              port: 8080
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 640Mi

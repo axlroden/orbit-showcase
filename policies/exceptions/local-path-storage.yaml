@@ -1,0 +1,18 @@
+# Host-access allowlist entry: the reason is the annotation below. Review it with the
+# manifests of the namespace, and delete the exception when the need goes away.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: host-access-local-path-storage
+  namespace: kyverno
+  annotations:
+    orbit.io/reason: The local-path provisioner creates a short-lived helper pod that mounts the node directory
+      holding the volumes (hostPath) each time a volume is created or deleted. Those pods are made by the
+      provisioner, not by a manifest, so they appear only while a volume is being provisioned.
+spec:
+  policyRefs:
+  - name: restrict-host-path
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: namespace-is-local-path-storage
+    expression: object.metadata.namespace == 'local-path-storage'

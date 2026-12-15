@@ -1,0 +1,11 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: config-backups
+  namespace: flux-system
+spec:
+  path: ./infrastructure/configs/backups
+  dependsOn:
+    - name: config-databases
+    - name: infra-garage
+  wait: true

@@ -1,0 +1,52 @@
+# A separate resource so enforcement staging can park it without pruning the CNPG
+# Cluster. kube-router genuinely enforces NetworkPolicy, and nova-db had none
+# before, so applying one flipped the production database to deny-except-listed.
+# The allow-list was derived from the live estate:
+#   in-namespace          nova-api, nova-radius, li-collector, the nova CronJobs and
+#                         streaming_replica between instances (crosses nodes)
+#   cnpg-system           the operator, all ports
+#   outline, zitadel,     5432; each holds its own login role (with postgres and
+#   glitchtip             streaming_replica, the only roles with rolcanlogin)
+#   monitoring            9187, scraped by VictoriaMetrics via kubernetes SD
+# The node is deliberately not admitted: the kubelet httpGet :8000 probes work
+# without it, as on keep-db, diode-db, netbox-db and zabbix-db.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nova-db-allow-ingress
+  namespace: nova
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: nova-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cnpg-system}
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: outline}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: zitadel}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: glitchtip}
+      ports: [{protocol: TCP, port: 5432}]
+    # wg-hub-agent-hub (wg-portal namespace) runs hostNetwork, so no selector above
+    # matches it: it arrives from the node address, or the node's pod-network
+    # address when the primary is on another node (networkpolicy-node-ips.txt, networkpolicy-node-podnet-ips.txt).
+    # Only admits the TCP connection; the role is still password-gated.
+    - from:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports: [{protocol: TCP, port: 5432}]
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports: [{protocol: TCP, port: 9187}]

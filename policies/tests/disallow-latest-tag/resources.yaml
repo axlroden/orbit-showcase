@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good-tag
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app:1.2.3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good-digest
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good-registry-port
+spec:
+  containers:
+  - name: app
+    image: registry.example:5000/app:1.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-latest
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app:latest
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-untagged
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-latest-with-digest
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app:latest@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-deployment
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: app
+        image: nginx:latest

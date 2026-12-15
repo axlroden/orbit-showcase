@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: offsite-backup-b2
+    namespace: zabbix
+type: Opaque
+stringData:
+    B2_APP_KEY: ENC[AES256_GCM,data:np0wJpgOHK9oeyQ2p+N9,iv:VZv6a7HzjpaG3PUchZtTyDfY5UO0zBL61+HqDFfCa7I=,tag:xYZ/JXbmuvnos9fudm2i2Q==,type:str]
+    B2_BUCKET: ENC[AES256_GCM,data:b+JaUB0WFVzU+j6Jh9s=,iv:ijyCcRsWAejvVgTyc8O771CHT2q1D9R1FeWQrj6MVCA=,tag:oFY7UQwzQIEJGSXooOYsRg==,type:str]
+    B2_CRYPT_PASSPHRASE: ENC[AES256_GCM,data:LKVMNA0ZK+qJItdWMYc5jowkfEJwax8c,iv:DKizeOTU6OrBMPiyitSlwYxkW2FHeZKBcqoTMI+Gu4U=,tag:dCLm33otQay98Yf85ik9Kw==,type:str]
+    B2_CRYPT_SALT: ENC[AES256_GCM,data:bvApt8r2BMAjuHzOemSXyGRw,iv:tQqvqxQffM6GQkQ/aMYvaUam/YfToYmfNHy2Gw+XGJY=,tag:Yf+QweXdRIEtjDPkTLY4vQ==,type:str]
+    B2_ENDPOINT: ENC[AES256_GCM,data:9QBb27d8wzozE0wU7ytMFw==,iv:xbNyPNIlGLmmu67b4O1jrQ/L/kQR5RKdl28ep2UF+CU=,tag:4r01NQP/mF7uwo9Te1wiRg==,type:str]
+    B2_KEY_ID: ENC[AES256_GCM,data:XMMlQhCyW8gDNlbeRL4=,iv:TuG+G4YDlYT0gsxmkvQQnaUql87gt5t839xKTDCzxug=,tag:ZVPhJDR/FPvs+43AveQxLg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBHei9BR1lNaTVKcGZGZUdk
+            TGFEQUtYaFRJRXc0aElLam02d25LaGQ3U0JFCnUwYXdYS29RZXdZQ0dIRDByQkhw
+            aDBhTktTdGh4OXVjN2RVcEljV1h4MW8KLS0tIHJHWVJPWGluUXJXN3RnSkw0eHVK
+            MExpSDZhTGIxbXNMSzhTOVdTdUVnUUkKxcpAwGFsNZ9nHXH6lCYvRh31kcCdDOMa
+            WoSB2FmBamodhGiXByYk+e+WV9tA8dF3pFT8gBswLXnatnIBw0o8HA==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:03Z"
+    mac: ENC[AES256_GCM,data:WfyaxsIpN5wyzDvNDMfRxaJFqKtwxhNAhZXthtodDUYin8J8oUYiH6a2n9acCisnfmqGElJrEcIOLTqXEQBqb9QP44fJyy8naHW3Lnp6IDq9PoHWQe9J2QHt5sftAfiY6sEHxZXjT0CnhfSuO3XSv8jjZkdH8tfkxXcvo2p5teA=,iv:m/bCRx9vHf5K1ezOToTAgLmHV5A4hvBc3QlVozrGkak=,tag:ky7+/Er4N1j6jknaf0fHMg==,type:str]
+    version: 3.13.3

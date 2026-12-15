@@ -1,0 +1,49 @@
+# Production runs Traefik as a hostNetwork DaemonSet behind a Cloudflare load
+# balancer. A laptop has neither, so the demo exposes a plain Deployment on
+# NodePorts, which kind and Talos map to localhost:8080 (http) and :8443 (https).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: traefik
+    namespace: flux-system
+  values:
+    deployment:
+      replicas: 1
+    service:
+      type: NodePort
+    ports:
+      web:
+        port: 8000
+        exposedPort: 80
+        nodePort: 30080
+      websecure:
+        port: 8443
+        exposedPort: 443
+        nodePort: 30443
+        http:
+          tls:
+            enabled: true
+      metrics:
+        port: 9101
+        expose:
+          default: false
+    metrics:
+      prometheus:
+        entryPoint: metrics
+        addRoutersLabels: true
+    providers:
+      kubernetesIngress:
+        publishedService:
+          enabled: false
+    ingressClass:
+      enabled: true
+      isDefaultClass: true
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 256Mi }

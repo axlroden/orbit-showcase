@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: garage
+  labels:
+    # baseline, not restricted: the upstream chart sets no restricted-compliant
+    # securityContext, so restricted would reject the pods and take down S3.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: baseline

@@ -1,0 +1,28 @@
+# metrics-server: `kubectl top`. --kubelet-insecure-tls because the Talos kubelet
+# serves a self-signed cert.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: metrics-server
+  namespace: kube-system
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: metrics-server
+      version: "3.14.0"
+      sourceRef:
+        kind: HelmRepository
+        name: metrics-server
+        namespace: flux-system
+  values:
+    tolerations:
+      - {key: actions-runner, operator: Equal, value: "true", effect: NoSchedule}
+    args:
+      - --kubelet-insecure-tls
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        memory: 256Mi

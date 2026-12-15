@@ -1,0 +1,20 @@
+# Cluster-scoped infrastructure Kustomizations (controllers, CRD-dependent
+# configs) install CRDs, ClusterRoles, Namespaces and webhooks, which no
+# namespaced role can cover, so they reconcile as the cluster reconciler
+# (clusters/prod/flux-system/rbac.yaml). Included by the two infrastructure
+# parents only: an app Kustomization names its own tenant ServiceAccount in its
+# ks.yaml, and one that names none will get the unprivileged default once
+# kustomize-controller's --default-service-account ships.
+#
+# Applied at kustomize build time like components/flux-defaults, so a local
+# `kustomize build` renders what Flux applies.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+    patch: |-
+      - op: add
+        path: /spec/serviceAccountName
+        value: cluster-reconciler

@@ -1,0 +1,39 @@
+# PUBLIC (no internal-allow): every end user of nova / Outline signs in here; ZITADEL brings its own
+# auth, lockout and MFA. h2c to the pod via the Service's serversscheme annotation.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: zitadel
+  namespace: zitadel
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/private-key-size: "384"
+    cert-manager.io/private-key-rotation-policy: Always
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [auth.example.com]
+      secretName: zitadel-tls
+  rules:
+    - host: auth.example.com
+      http:
+        paths:
+          # Login V2 (Next.js): plain HTTP/1.1, must NOT go through the h2c backend.
+          - path: /ui/v2/login
+            pathType: Prefix
+            backend:
+              service:
+                name: zitadel-login
+                port:
+                  number: 3000
+          # Core catch-all. Exact / is served by the acme-link-preview Ingress, which needs an
+          # explicit router.priority to beat this (Traefik does not prefer Exact over Prefix).
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: zitadel
+                port:
+                  number: 8080

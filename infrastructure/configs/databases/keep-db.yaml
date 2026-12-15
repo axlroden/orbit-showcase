@@ -1,0 +1,77 @@
+# Postgres for Keep (alert dedup/correlation engine), a dedicated two-instance
+# CNPG cluster like netbox-db/diode-db.
+# The Namespace lives here, not in the unpublished keep app: infra-configs applies before apps
+# and the Cluster needs it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: keep
+  labels:
+    # Keep's images run non-root and CNPG satisfies restricted.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: keep-db
+  namespace: keep
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    # Nightly encrypted logical dump to B2 (keep's unpublished keep-dump-offsite.yaml).
+    # Dump-only, no barman: CNPGBackupStale excludes it, OffsiteBackupOverdue
+    # supervises the dump.
+    backup.example.com/offsite: keep/keep-dump-offsite
+spec:
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  # Two instances on separate nodes. local-path pins each PV to its node, so the
+  # replica tolerates the runner taint where present, to schedule on m92/umb.
+  instances: 2
+  affinity:
+    podAntiAffinityType: required
+    tolerations:
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+  storage:
+    size: 10Gi
+    storageClass: local-path
+  bootstrap:
+    initdb:
+      database: keep
+      owner: keep
+  # CNPG publishes `keep-db-app`; the chart has no split-field DSN form, so
+  # keep-release.yaml composes it from this secret's parts.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keep-db-allow-ingress
+  namespace: keep
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: keep-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9187

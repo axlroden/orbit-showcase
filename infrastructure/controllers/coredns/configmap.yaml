@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns
+  namespace: kube-system
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+data:
+  Corefile: |
+    .:53 {
+        errors
+        health {
+            lameduck 5s
+        }
+        ready
+        log . {
+            class error
+        }
+        prometheus :9153
+
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+            pods insecure
+            fallthrough in-addr.arpa ip6.arpa
+            ttl 30
+        }
+        # /etc/resolv.conf here is Talos's host resolver (169.254.116.108),
+        # which forwards to the node's upstreams. On 2026-11-02 every
+        # CoreDNS pod on every node hit "i/o timeout" against it at the same
+        # minute (10:18-10:19 UTC, a netcup WAN blip: TCP to Cloudflare and
+        # GitHub failed in the same minute), and blackbox measured external
+        # lookups at 4.0s a dozen times that day while cluster.local names
+        # stayed at milliseconds. The upstream chain is the flaky part; the
+        # cache below is what keeps it from reaching pods.
+        #
+        # 2026-11-20: that was not only the 11-02 blip. The host
+        # resolver drops single queries all day: ~20 "i/o timeout" per CoreDNS
+        # pod per 6h, scattered, one name each, 4s then SERVFAIL (hub2.example.com
+        # failed 2 of 3 nova deploys). A pod on m92 got 240/240 answers from
+        # 1.1.1.1, 8.8.8.8 and 9.9.9.9 in the same period. Public resolvers go
+        # first, in order, so a lookup rarely meets the lossy hop; the host
+        # resolver stays last as the fallback, and a timeout moves a query to
+        # the next upstream instead of failing it. No NetworkPolicy limits
+        # CoreDNS egress. The netcup ingress filter does not track UDP return
+        # state, so its v3 rulesets (the unpublished netcup-firewall-rules.json) admit
+        # DNS replies only from the resolvers listed there: 1.1.1.1 and
+        # 9.9.9.9 are, 8.8.8.8 is not, so it is not an upstream here. Add a
+        # resolver here only after adding it to those rules.
+        forward . 1.1.1.1 9.9.9.9 /etc/resolv.conf {
+           policy sequential
+           max_concurrent 1000
+        }
+        # 30 capped every external answer at 30s, so each name went upstream
+        # twice a minute and every upstream blip surfaced as "Could not
+        # resolve host" in hub-dns-follow and netcup-auto-rollback-watch.
+        # Positive answers now keep up to 300s, negative ones 30s; names in
+        # steady use are refreshed before they expire; and when the upstream
+        # does not answer, the last known answer is served for up to an hour.
+        # `verify`, not the default `immediate`: immediate hands out the
+        # expired answer FIRST and refreshes afterwards even when upstream is
+        # healthy, so a name used less than 3 times in 10m (no prefetch)
+        # always got the previous answer, one step behind any DNS change.
+        # cluster.local stays uncached: the kubernetes plugin owns those TTLs.
+        cache 300 {
+           success 9984 300
+           denial 9984 30
+           prefetch 3 10m 15%
+           serve_stale 1h verify
+           disable success cluster.local
+           disable denial cluster.local
+        }
+        loop
+        reload
+        loadbalance
+    }

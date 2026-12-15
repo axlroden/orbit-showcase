@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: glitchtip-db-role
+    namespace: nova
+type: kubernetes.io/basic-auth
+stringData:
+    password: ENC[AES256_GCM,data:GuOsCGrNBGUlcuU+yA==,iv:Va6+vR9QswRWhNkEb/WYbFY5/LKuMx93W4v6Z+7FlKA=,tag:NC5g4fj9K2uuzfMW4Y+gzA==,type:str]
+    username: ENC[AES256_GCM,data:3LzWaDBuVxtD/f4HEg==,iv:PmiC5CcWOTIlP8EWJPa4FeDj/tW1rthzZGy9/o57Th8=,tag:8Z/ZKiHqevoVmyJT4mfThg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaWGFDd2E3ZjVHelMxbFJw
+            WU96MDRlNHdwTTh4cXhHVTBvVlYzWHBGemxRCkM2ZGFWbDB6Z2NXL2YxenNtak5r
+            a25ncmdOaGQ3NzA3VEhwOVVzS0FuZWMKLS0tIExTNm05eG15b25STlJIWCt6dVhR
+            NmIzWVFlMDlZdithSEJncmhVN281VnMK1xLq/2kXat9pD4NWnK8OPKqEMJMGL/vQ
+            1+XQsDzSZvk6NZpP1K5EhWKZxHJLkIpo7aEjO3pxe5PoVZ0xxFvF9g==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:S6r/AceXF4zzN8k+KJIdrQ6Obi9co1WlPFKXYhE8mBWsbdxvaZmyY/Z88l5q8PQl79PLa3Sx2HEtFzlgSO1QO5RMJ8OHf0gpfcpnCAtM+iCCW+lpZ/MwJ+O3U7D8TrSqoQoDQLIsslC+B9Bw6ZE/bYfsjUV3Tljnl4woBIBjbNg=,iv:NacwBvVBtrKx7jSTrDC++YhpslUskJRrt28ZUv60Zc4=,tag:iml4aiscp3IidH6fXvuB/A==,type:str]
+    version: 3.13.3

@@ -1,0 +1,22 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: require-readiness-probe}
+policies: [../../workload-hygiene/require-readiness-probe.yaml]
+resources: [resources.yaml]
+results:
+- policy: require-readiness-probe
+  resources: [good-deployment]
+  kind: Deployment
+  result: pass
+- policy: require-readiness-probe
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail
+- policy: require-readiness-probe
+  resources: [bad-statefulset]
+  kind: StatefulSet
+  result: fail
+- policy: require-readiness-probe
+  resources: [bad-daemonset]
+  kind: DaemonSet
+  result: fail

@@ -1,0 +1,207 @@
+# Off-host backup: nightly rclone mirror of the small, irreplaceable buckets to
+# Backblaze B2 (EU Central, GDPR): the wiki (outline, in Garage) and terraform
+# state (Cloudflare R2; Garage cannot do conditional writes for state locking).
+# li-central (lawful-intercept archive) is NOT mirrored: board decision ticket
+# 2026-11-07, off-site holds databases only. Its ~30k mirror burned the B2 Class B
+# cap (one HeadObject per object per night) and failed every DB dump.
+# A new large bucket here must pass `--size-only` to sync_bucket (tests/data/offsite-backup-guard).
+# meridian-assets, attic and loki are reproducible and skipped. The DATABASE is
+# not mirrored here: barman's physical store stays on-node and pg-dump-offsite
+# provides the bounded off-site copy.
+# Source creds are the per-bucket Garage keys; destination creds are in
+# offsite-backup-b2 (SOPS). Runs in the garage namespace to mount those keys.
+# `rclone sync` makes B2 match the source, so protection against deletes comes
+# from B2 bucket versioning plus a lifecycle rule (~30 days), set on the bucket.
+# Not object lock, which would fight the sync's pruning.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: offsite-backup
+  namespace: garage
+spec:
+  # After the nightly CNPG base backup has landed.
+  schedule: "20 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      # Give up and let the alert fire rather than run into the day.
+      activeDeadlineSeconds: 7200
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: offsite-backup
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: rclone
+              image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  echo "offsite-backup: encrypting R2 + Garage -> B2 ($B2_BUCKET)"
+
+                  # Backblaze B2 via its S3-compatible endpoint (the raw remote).
+                  export RCLONE_CONFIG_B2_TYPE=s3
+                  export RCLONE_CONFIG_B2_PROVIDER=Other
+                  export RCLONE_CONFIG_B2_ACCESS_KEY_ID="$B2_KEY_ID"
+                  export RCLONE_CONFIG_B2_SECRET_ACCESS_KEY="$B2_APP_KEY"
+                  export RCLONE_CONFIG_B2_ENDPOINT="$B2_ENDPOINT"
+
+                  # Crypt layer wrapping B2: filenames and contents are encrypted
+                  # client-side with OUR passphrase, so B2 only ever sees
+                  # ciphertext (zero-knowledge). rclone wants the passphrase in
+                  # its obscured form, so obscure at runtime - only the plaintext
+                  # passphrase lives in the SOPS secret, never the obscured blob.
+                  export RCLONE_CONFIG_DST_TYPE=crypt
+                  export RCLONE_CONFIG_DST_REMOTE="b2:$B2_BUCKET"
+                  RCLONE_CONFIG_DST_PASSWORD="$(rclone obscure "$B2_CRYPT_PASSPHRASE")"
+                  RCLONE_CONFIG_DST_PASSWORD2="$(rclone obscure "$B2_CRYPT_SALT")"
+                  export RCLONE_CONFIG_DST_PASSWORD RCLONE_CONFIG_DST_PASSWORD2
+
+                  # Source: in-cluster Garage. provider=Other forces path-style;
+                  # SigV4 region must equal Garage's configured region ("garage").
+                  export RCLONE_CONFIG_SRC_TYPE=s3
+                  export RCLONE_CONFIG_SRC_PROVIDER=Other
+                  export RCLONE_CONFIG_SRC_ENDPOINT=http://garage.garage.svc.cluster.local:3900
+                  export RCLONE_CONFIG_SRC_REGION=garage
+
+                  # Second source: Cloudflare R2, EU jurisdiction. Terraform state
+                  # moved off Garage on 2026-08-13 (orbit#3) because Garage has no
+                  # consensus algorithm and therefore cannot do the conditional
+                  # write that state locking needs. R2 must be reached on its
+                  # jurisdiction endpoint, and its SigV4 region is "auto".
+                  export RCLONE_CONFIG_R2_TYPE=s3
+                  export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
+                  export RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT"
+                  export RCLONE_CONFIG_R2_REGION=auto
+                  export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_KEY_ID"
+                  export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_APP_KEY"
+
+                  # $1 = source remote ("src" garage / "r2"), $2 = source bucket,
+                  # $3 = destination path under the crypt remote. Destination is
+                  # named separately from the source bucket so the R2 bucket
+                  # (orbit-terraform-state) keeps landing on the SAME encrypted
+                  # dst path it used from Garage (terraform-state) - renaming it
+                  # would orphan every existing encrypted backup and start the
+                  # history over.
+                  # SHRINK GUARD. `rclone sync` deletes from B2 whatever the
+                  # source lacks. Garage keeps ONE copy: if its disk is lost the
+                  # chart recreates outline EMPTY, and an unguarded
+                  # sync would then empty B2 and report success. So a source
+                  # that is empty, or holds under half of what B2 holds, is
+                  # refused: that bucket is skipped, the others still sync, and
+                  # the job fails (JobFailed, then OffsiteBackupOverdue). Half,
+                  # because day-to-day deletion is a few wiki attachments and
+                  # a few cleaned-up files, never half the bucket in
+                  # one night. A deliberate mass deletion (a big retention cut)
+                  # trips it too: lower MIN_PERCENT in a commit for one run.
+                  # Costs one extra B2 listing per bucket (~1 call/1000 objects).
+                  MIN_PERCENT=50
+                  refused=""
+                  # Prints the object count, nothing if unreadable; rclone exit 3
+                  # (directory not found: a destination never synced yet) is 0.
+                  count() {
+                    out="$(rclone size --json --fast-list --s3-no-check-bucket "$1")" \
+                      || { rc=$?; [ "$rc" -eq 3 ] && echo 0; return 0; }
+                    echo "$out" | sed -n 's/.*"count":\([0-9][0-9]*\).*/\1/p'
+                  }
+                  sync_bucket() {
+                    remote="$1"; bucket="$2"; dst="$3"; shift 3
+                    echo "== $remote:$bucket -> dst:$dst =="
+                    src_n="$(count "$remote:$bucket")"
+                    dst_n="$(count "dst:$dst")"
+                    if [ -z "$src_n" ] || [ -z "$dst_n" ]; then
+                      echo "REFUSED $remote:$bucket: could not read object counts (src='$src_n' dst='$dst_n')"
+                      refused="$refused $dst"; return 0
+                    fi
+                    if [ "$src_n" -eq 0 ] || [ $((src_n * 100)) -lt $((dst_n * MIN_PERCENT)) ]; then
+                      echo "REFUSED $remote:$bucket: source has $src_n objects, B2 has $dst_n (floor ${MIN_PERCENT}%, empty never syncs) - a wiped source would delete the off-site copy"
+                      refused="$refused $dst"; return 0
+                    fi
+                    # dst: is the crypt remote wrapping b2:$B2_BUCKET, so each
+                    # object lands encrypted with an encrypted name. The scoped
+                    # B2 key cannot create buckets, so skip the bucket check.
+                    rclone sync "$remote:$bucket" "dst:$dst" \
+                      --s3-no-check-bucket --fast-list --transfers 8 \
+                      --stats-one-line --stats 1m "$@"
+                  }
+
+                  # Terraform state now comes from R2. Its credentials are a
+                  # bucket-scoped READ-ONLY R2 token: this job only ever reads the
+                  # state, so it cannot corrupt it even if rclone misbehaves.
+                  # (R2 creds were exported above, so nothing to set per-call.)
+                  sync_bucket r2 orbit-terraform-state terraform-state
+
+                  # Outline is still in Garage, so it uses the garage remote and
+                  # its own per-bucket key. These must be EXPORTED rather than
+                  # prefixed onto the sync_bucket call: a `VAR=x func` prefix sets
+                  # the variable in the shell but does not put it in the
+                  # environment of the rclone process the function then spawns.
+                  export RCLONE_CONFIG_SRC_ACCESS_KEY_ID="$OL_KEY"
+                  export RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY="$OL_SECRET"
+                  sync_bucket src outline outline
+
+                  if [ -n "$refused" ]; then
+                    echo "offsite-backup: FAILED, refused to sync:$refused"
+                    exit 1
+                  fi
+                  echo "offsite-backup: done"
+              env:
+                - name: B2_KEY_ID
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_KEY_ID } }
+                - name: B2_APP_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_APP_KEY } }
+                - name: B2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_ENDPOINT } }
+                - name: B2_BUCKET
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_BUCKET } }
+                - name: B2_CRYPT_PASSPHRASE
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_PASSPHRASE } }
+                - name: B2_CRYPT_SALT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_SALT } }
+                # R2 (terraform state): bucket-scoped read-only token.
+                - name: R2_KEY_ID
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: R2_KEY_ID } }
+                - name: R2_APP_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: R2_APP_KEY } }
+                - name: R2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: R2_ENDPOINT } }
+                - name: OL_KEY
+                  valueFrom: { secretKeyRef: { name: garage-key-outline, key: key-id } }
+                - name: OL_SECRET
+                  valueFrom: { secretKeyRef: { name: garage-key-outline, key: secret-key } }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: config
+                  mountPath: /config/rclone
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: config
+              emptyDir: {}

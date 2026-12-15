@@ -1,0 +1,58 @@
+# Images this repository builds must carry a cosign keyless signature made by
+# the unpublished sign-image.yml workflow on master. Images other repositories build
+# (nova, almanac, meridian, ...) are out of scope here: they are not signed by
+# this workflow, so matching them would only report noise.
+#
+# Verification reads the signature from ghcr.io, which is private: Kyverno
+# needs a pull credential in its own namespace (see policies/README.md,
+# "Signature verification credential"). Until that Secret exists the policy
+# reports errors, not failures, and stays in Audit either way.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-orbit-image-signatures
+  annotations:
+    policies.kyverno.io/title: Orbit's own images are signed by orbit's CI
+    policies.kyverno.io/category: Supply Chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      An image built from this repository must have a Sigstore keyless
+      signature whose certificate identity is the reusable signing workflow on
+      the master branch, issued to GitHub Actions. A pull request, another
+      workflow or another repository cannot produce it.
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchImageReferences:
+    - glob: ghcr.io/example-org/beacon-playwright-runner*
+    - glob: ghcr.io/example-org/btest-rs*
+    - glob: ghcr.io/example-org/dnsfilter-listbuilder*
+    - glob: ghcr.io/example-org/freeradius-eap*
+    - glob: ghcr.io/example-org/meridian-nix-runner*
+    - glob: ghcr.io/example-org/orbit-netbox*
+    - glob: ghcr.io/example-org/wg-hub-tools*
+    - glob: ghcr.io/example-org/zitadel-login*
+  credentials:
+    secrets:
+      - ghcr-pull
+  attestors:
+    - name: orbit
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/example-org/orbit/.github/workflows/sign-image.yml@refs/heads/master
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.orbit])).all(e, e > 0)
+      message: The image has no valid signature from orbit's signing workflow.

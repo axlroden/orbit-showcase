@@ -1,0 +1,81 @@
+# NetBox's own CNPG cluster (zabbix-db pattern), a separate blast radius from
+# nova's database; the dark foundation's dependency contract names a dedicated
+# `netbox-db-app` secret.
+# The Namespace is declared here, not in the unpublished netbox-stack-dark app: apps/ depends on
+# infra-configs, so a Cluster here in a namespace apps/ creates would deadlock.
+# The `diode` namespace is declared beside diode-db, in diode-db.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: netbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: netbox-db
+  namespace: netbox
+  annotations:
+    # Never prune stateful data (prune:true, local-path reclaimPolicy:Delete).
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    # Nightly encrypted logical dump to B2 (netbox-stack-dark's unpublished netbox-dump-offsite.yaml).
+    # Required since nova ADR A1: people enter asset records here that exist nowhere else.
+    backup.example.com/offsite: netbox/netbox-dump-offsite
+spec:
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  # Two instances on separate nodes. local-path pins each PV to its node, so the
+  # replica tolerates the runner taint where present, to schedule on m92/umb.
+  instances: 2
+  affinity:
+    podAntiAffinityType: required
+    tolerations:
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+  storage:
+    size: 20Gi
+    storageClass: local-path
+  bootstrap:
+    initdb:
+      database: netbox
+      owner: netbox
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+---
+# Same shape as nova-db-allow-ingress: own pods, same-namespace netbox-*,
+# cnpg-system, and monitoring's exporter port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: netbox-db-allow-ingress
+  namespace: netbox
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: netbox-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9187

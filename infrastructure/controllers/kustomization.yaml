@@ -1,0 +1,33 @@
+# One Flux Kustomization per controller (each directory's ks.yaml), so a
+# render-breaking mistake in one controller fails that controller only - the
+# same blast-radius argument apps/actions-runners made first, applied to the
+# whole tree. Ordering between controllers is each ks.yaml's dependsOn, not the
+# position in this list.
+#
+# This parent renders ONLY the ks.yaml files; the manifests behind each one are
+# built by its own Kustomization. The chart sources every HelmRelease here
+# references are in infrastructure/sources (Kustomization infra-sources).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../../components/flux-defaults
+  - ../../components/flux-cluster-reconciler
+resources:
+  - scheduling/ks.yaml
+  - local-path-provisioner/ks.yaml
+  - traefik/ks.yaml
+  - networking/ks.yaml
+  - cert-manager/ks.yaml
+  - cnpg/ks.yaml
+  - garage/ks.yaml
+  - monitoring/ks.yaml
+  - attic/ks.yaml
+  - builder/ks.yaml
+  - wg-portal/ks.yaml
+  - coredns/ks.yaml
+  - coredns-offhub/ks.yaml
+  - reloader/ks.yaml
+  - kyverno/ks.yaml
+  - metrics-server/ks.yaml
+  - actions-runners/ks.yaml
+  - flannel-cfg/ks.yaml

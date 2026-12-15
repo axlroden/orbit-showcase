@@ -1,0 +1,253 @@
+# wg-hub-route: on every node that is NOT the hub, routes wg0's prefixes to the
+# hub's flannel gateway, so pods off-hub (nova-api) can reach boxes and admin LANs:
+#     ip route replace <prefix> via 10.244.N.0 dev flannel.1 onlink proto 187
+#
+# 10.15.0.0/24 (boxes): the sender's flanneld masquerades, so the hub sees
+# 10.244.N.0 as source; the hub forwards into wg0 by policy rule and
+# masquerades again (flannel's -s 10.244.0.0/16 rule, to 10.15.0.1).
+#
+# 10.64.0.0/14 (admin LANs): wg-hub-admin-guard admits pollers by pod IP, so the
+# packet must reach the hub UNmasqueraded. Container `no-masq` keeps
+#     -t nat -I POSTROUTING 1 -s 10.244.0.0/16 -d 10.64.0.0/14 -o flannel.1 -j RETURN
+# ahead of flanneld's FLANNEL-POSTRTG jump (flannel only ever -A's its jump, and
+# every iptables here is nf_tables: Talos has no legacy tables). The hub then
+# sees the real pod IP, the guard matches it, flannel's rule masquerades it into
+# wg0, and the reply is de-NATed and routed back over flannel.1. Inert on the
+# hub: its 10.64 egress is wg0, and its own 10.64 route is deleted below.
+# Fail-closed either way: route without exemption = masqueraded = guard DROP;
+# exemption without route = never matches.
+#
+# Hubs (ticket, two active hubs): OWNERS maps each prefix to the sites that can own it, and the owner is
+# the one node with a Ready pod of the first listed site that has one (site 1: a wg-portal pod or a
+# wg-hub-agent-hub pod; site 2: a wg-hub-agent-hub-2 pod). 10.15.0.0/24 belongs to site 1, 10.15.1.0/24 to
+# site 2, and the admin LANs to site 1 only (OWNERS 10.64.0.0/14=1; see the OWNERS note). Per prefix: zero or several
+# nodes for the site, or an unreadable API, leave that route untouched (the old script froze ALL routes
+# whenever there was not exactly one hub pod, which two hub pods would have triggered). On the owner the
+# prefix route is deleted after CONFIRM passes. Only proto 187 routes are deleted, and a same-prefix route
+# from another owner is never replaced. wg-hub-agent's node
+# role takes proto 187 over at O3: its --site-spec must carry
+# 10.64.0.0/14 and the exemption needs a home before this file goes.
+#
+# Rollback (revert): `no-masq` deletes its rule on TERM. The 10.64.0.0/14 route
+# stays on non-hub nodes until reboot; harmless, because without the exemption
+# the hub sees 10.244.N.0 and the guard drops it (the pre-change timeout). To
+# clear it anyway: `ip route del 10.64.0.0/14 proto 187` on each node.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wg-hub-route
+  namespace: wg-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wg-hub-route
+  namespace: wg-portal
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wg-hub-route
+  namespace: wg-portal
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wg-hub-route }
+subjects: [{ kind: ServiceAccount, name: wg-hub-route, namespace: wg-portal }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wg-hub-route
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wg-hub-route
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wg-hub-route }
+subjects: [{ kind: ServiceAccount, name: wg-hub-route, namespace: wg-portal }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wg-hub-route
+  namespace: wg-portal
+data:
+  INTERVAL: "15"
+  CONFIRM: "2"
+  # Prefixes routed to a hub (see header).
+  PREFIXES: "10.15.0.0/24 10.15.1.0/24 10.64.0.0/14"
+  # prefix=sites: the node of the first listed site with a Ready hub pod owns the prefix. Gateways of
+  # site 1 are 10.15.0.0/24, of site 2 10.15.1.0/24. The admin LANs stay on site 1 ONLY. Failing them over to
+  # hub 2 ("=1,2": site 2 owns the range while no site 1 pod is Ready) has no debounce, so every Recreate of the
+  # hub 1 pod would send admin-LAN polling to umb-39t for a scan or more. Add ",2" back only after hub 2 carries
+  # the admin path end to end (peers, wg-hub-admin-guard -o wg2, wg-hub-snat -o wg2) and a debounce exists.
+  OWNERS: "10.15.0.0/24=1 10.15.1.0/24=2 10.64.0.0/14=1"
+  # no-masq: pod traffic to ADMIN_RANGE over flannel.1 keeps its source (see header).
+  POD_NETWORK: "10.244.0.0/16"
+  ADMIN_RANGE: "10.64.0.0/14"
+  route.sh: |
+    set -u
+    API=${API:-https://kubernetes.default.svc}
+    SA=${SA:-/var/run/secrets/kubernetes.io/serviceaccount}
+    ALIVE=${ALIVE:-/tmp/alive}
+    SEEN=${SEEN:-/tmp/seen}
+    PROTO=187
+    k8s() { curl -fsS --cacert "$SA/ca.crt" -H "Authorization: Bearer $(cat "$SA/token")" "$API$1"; }
+    log() { echo "wg-hub-route[$NODE_NAME]: $*"; }
+    trap 'exit 0' TERM INT
+    mkdir -p "$SEEN"
+    # Nodes of the Ready, non-terminating pods of one site. Site 1 is the wg-portal pod or the wg-hub-agent-hub
+    # pod (window 2: wg-portal is at 0 and the hub pod, pinned to the wg0 node, is the only thing that
+    # says where wg0 is); both on one node count once. Site 2 is the wg-hub-agent-hub-2 pod.
+    site_nodes() {
+      printf '%s' "$pods" | jq -r --arg site "$1" '[.items[]
+        | select(if $site == "2"
+                 then (.metadata.labels["app"] // "") == "wg-hub-agent-hub-2"
+                 else ((.metadata.labels["app.kubernetes.io/name"] // "") == "wg-portal" or (.metadata.labels["app"] // "") == "wg-hub-agent-hub") end)
+        | select(.metadata.deletionTimestamp == null)
+        | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .spec.nodeName] | unique | .[]'
+    }
+    # owner_node <sites>: the node that owns a prefix. Sites are tried in order, first with a Ready pod wins. Exactly
+    # one node per site, or no answer: two nodes for one site (or an unreadable API) never move a route.
+    owner_node() {
+      for s in $(printf '%s' "$1" | tr , ' '); do
+        nodes=$(site_nodes "$s")
+        n=$(printf '%s' "$nodes" | grep -c . || true)
+        [ "$n" -eq 1 ] && { printf '%s\n' "$nodes"; return 0; }
+        [ "$n" -gt 1 ] && return 1
+      done
+      return 1
+    }
+    seen_file() { echo "$SEEN/$(printf '%s' "$1" | tr '/.' '__')"; }
+    while true; do
+      date +%s > "$ALIVE"
+      if ! pods=$(k8s "/api/v1/namespaces/wg-portal/pods"); then
+        log "cannot list wg-portal pods - leaving routes as they are"; sleep "$INTERVAL" & wait $!; continue
+      fi
+      for tok in $OWNERS; do
+        p=${tok%%=*}; sites=${tok#*=}; sf=$(seen_file "$p")
+        if ! owner=$(owner_node "$sites"); then
+          log "$p: no single Ready hub node for site $sites - leaving the route as it is"; rm -f "$sf"; continue
+        fi
+        if [ "$owner" = "$NODE_NAME" ]; then
+          # This node owns the prefix: after CONFIRM passes its own route (ours, proto 187) goes.
+          seen=$(( $(cat "$sf" 2>/dev/null || echo 0) + 1 )); echo "$seen" > "$sf"
+          [ "$seen" -ge "$CONFIRM" ] && ip route del "$p" proto "$PROTO" 2>/dev/null && log "deleted route $p"
+          continue
+        fi
+        rm -f "$sf"
+        if ! cidr=$(k8s "/api/v1/nodes/$owner" | jq -er '.spec.podCIDR'); then
+          log "cannot read podCIDR of $owner - leaving $p as it is"; continue
+        fi
+        gw=${cidr%/*}
+        want="$p via $gw dev flannel.1 proto $PROTO onlink"
+        # Count, never grep: iproute2 prints proto 187 by NAME (isis), so a
+        # text match on "proto 187" calls our own route foreign. The proto
+        # selector accepts the number.
+        if [ "$(ip route show "$p" | wc -l)" -gt "$(ip route show "$p" proto "$PROTO" | wc -l)" ]; then
+          log "$p has a route not owned by wg-hub-route - leaving it"; continue
+        fi
+        if ! ip route show "$p" proto "$PROTO" | grep -q "via $gw dev flannel.1"; then
+          ip route replace "$p" via "$gw" dev flannel.1 onlink proto "$PROTO" \
+            && log "route $p via $gw (hub $owner)" || log "failed: ip route replace $want"
+        fi
+      done
+      sleep "$INTERVAL" & wait $!
+    done
+  no-masq.sh: |
+    set -u
+    TAG=wg-hub-route-no-masq
+    RULE="-s $POD_NETWORK -d $ADMIN_RANGE -o flannel.1 -m comment --comment $TAG -j RETURN"
+    log() { echo "wg-hub-route[$NODE_NAME]: $*"; }
+    # Removed on TERM, so a revert leaves nothing behind. A restart opens a
+    # window of seconds in which off-hub pollers are masqueraded (dropped).
+    trap 'iptables -t nat -D POSTROUTING $RULE 2>/dev/null; exit 0' TERM INT
+    while true; do
+      # Ours must come before flanneld's jump; re-seat it if not, or if absent.
+      if ! iptables -t nat -S POSTROUTING | awk -v t="$TAG" \
+          'index($0, t) { ok = 1; exit } /FLANNEL-POSTRTG/ { exit } END { exit !ok }'; then
+        iptables -t nat -D POSTROUTING $RULE 2>/dev/null
+        iptables -t nat -I POSTROUTING 1 $RULE \
+          && log "masquerade exemption for $ADMIN_RANGE via flannel.1 at POSTROUTING 1" \
+          || log "failed: iptables -t nat -I POSTROUTING 1 $RULE"
+      fi
+      sleep "$INTERVAL" & wait $!
+    done
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: wg-hub-route
+  namespace: wg-portal
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  selector:
+    matchLabels: { app: wg-hub-route }
+  template:
+    metadata:
+      labels: { app: wg-hub-route }
+    spec:
+      serviceAccountName: wg-hub-route
+      priorityClassName: orbit-critical
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      imagePullSecrets: [{ name: ghcr-pull }]
+      # Every node: nova-api may land on any.
+      tolerations:
+        - { operator: Exists }
+      containers:
+        - name: route
+          # infrastructure/images/wg-hub-tools (curl, jq, iproute2).
+          image: ghcr.io/example-org/wg-hub-tools@sha256:8373894c464800047209f3085e05cfd6886b99e4138bf022a1f93856cfb935a3
+          command: ["/bin/sh", "/scripts/route.sh"]
+          envFrom: [{ configMapRef: { name: wg-hub-route } }]
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          securityContext:
+            capabilities: { add: [NET_ADMIN] }
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'test -s /tmp/alive && [ $(( $(date +%s) - $(cat /tmp/alive) )) -le 120 ]']
+            initialDelaySeconds: 60
+            periodSeconds: 60
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+        - name: no-masq
+          # infrastructure/images/wg-hub-tools: nf_tables iptables, the backend
+          # flanneld uses.
+          image: ghcr.io/example-org/wg-hub-tools@sha256:8373894c464800047209f3085e05cfd6886b99e4138bf022a1f93856cfb935a3
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/no-masq.sh"]
+          envFrom: [{ configMapRef: { name: wg-hub-route } }]
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          securityContext:
+            capabilities: { add: [NET_ADMIN] }
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'iptables -t nat -C POSTROUTING -s "$POD_NETWORK" -d "$ADMIN_RANGE" -o flannel.1 -m comment --comment wg-hub-route-no-masq -j RETURN']
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+      volumes:
+        - name: scripts
+          configMap:
+            name: wg-hub-route
+            items: [{ key: route.sh, path: route.sh }, { key: no-masq.sh, path: no-masq.sh }]

@@ -1,0 +1,210 @@
+# hub-dns-follow: keeps hub.example.com pointed at the node holding wg0 (the
+# wg-portal pod). terraform creates the record and ignores its value
+# (terraform/dns.tf); this loop owns it.
+#
+# WHO HOLDS THE HUB (O3 prep). While exactly one wg-portal pod is Ready it is the
+# hub and the record follows it, as before. With NO wg-portal pod (after the cutover scales it
+# to 0) the record follows the holder of the wg-hub-1 Lease, which is the wg-hub-agent hub pod
+# once it enforces. The Lease is trusted only if it was renewed in the last 90s and its holder
+# is a Ready wg-hub-agent-hub pod. Before the cutover the Lease names the agent's observe pod,
+# which can sit on a different node than wg-portal (it did on 2026-11-04 05:25Z), so the
+# Lease must NOT override a live wg-portal; a disagreement is logged and the record stays on
+# wg-portal's node. Two or more wg-portal pods, or a stale or unknown Lease with none, leave
+# the record alone.
+#
+# Acts only when exactly one wg-portal pod is Ready; refuses any node IP not in
+# NODE_IPS; patches only on change. Record ttl is 60, so a move reaches
+# gateways in about a minute. Tolerates the runner taint: it must survive the
+# loss of the hub node.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hub-dns-follow
+  namespace: wg-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-dns-follow
+  namespace: wg-portal
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  # The wg-hub-1 Lease: who holds the hub once wg-portal is gone (O3 prep).
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [wg-hub-1, wg-hub-2] # wg-hub-2: hub-dns-follow-2, same ServiceAccount
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hub-dns-follow
+  namespace: wg-portal
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: hub-dns-follow }
+subjects: [{ kind: ServiceAccount, name: hub-dns-follow, namespace: wg-portal }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wg-portal-hub-dns-follow-nodes
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wg-portal-hub-dns-follow-nodes
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wg-portal-hub-dns-follow-nodes }
+subjects: [{ kind: ServiceAccount, name: hub-dns-follow, namespace: wg-portal }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hub-dns-follow
+  namespace: wg-portal
+data:
+  # Keep in step with infrastructure/configs/checks/networkpolicy-node-ips.txt.
+  NODE_IPS: "203.0.113.14 203.0.113.15 203.0.113.17"
+  ZONE_ID: 0123456789abcdef0123456789abcdef # example.com
+  RECORD_NAME: hub.example.com
+  INTERVAL: "15"
+  follow.sh: |
+    set -u
+    API=https://kubernetes.default.svc
+    SA=/var/run/secrets/kubernetes.io/serviceaccount
+    k8s() { curl -fsS --cacert "$SA/ca.crt" -H "Authorization: Bearer $(cat "$SA/token")" "$API$1"; }
+    cf()  { curl -fsS -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" "$@"; }
+    log() { echo "hub-dns-follow: $*"; }
+    # logonce <message>: say it when it changes, not every INTERVAL while it stays true.
+    last_msg=""
+    logonce() { if [ "$1" != "$last_msg" ]; then log "$1"; last_msg=$1; fi; }
+    # The Lease-vs-wg-portal NOTE has its own state: last_msg is cleared whenever the record is confirmed, and the NOTE
+    # path confirms it too, so sharing it would log the NOTE every INTERVAL for as long as the two disagree.
+    last_note=""
+    noteonce() { if [ "$1" != "$last_note" ]; then log "$1"; last_note=$1; fi; }
+    # Node of the wg-hub-1 Lease holder: only if the Lease was renewed in the last 90s and its
+    # holder is a Ready, non-terminating wg-hub-agent-hub pod. Prints nothing otherwise.
+    lease_node() {
+      l=$(k8s /apis/coordination.k8s.io/v1/namespaces/wg-portal/leases/wg-hub-1) || return 1
+      h=$(printf '%s' "$l" | jq -r 'if ((now - (.spec.renewTime | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) | . <= 90 and . >= -30) then .spec.holderIdentity else empty end') || return 1
+      [ -n "$h" ] || return 1
+      hp=$(k8s "/api/v1/namespaces/wg-portal/pods?labelSelector=app%3Dwg-hub-agent-hub") || return 1
+      printf '%s' "$hp" | jq -r --arg h "$h" '.items[] | select(.metadata.name == $h) | select(.metadata.deletionTimestamp == null)
+                 | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .spec.nodeName' | head -1
+    }
+    while true; do
+      pods=$(k8s "/api/v1/namespaces/wg-portal/pods?labelSelector=app.kubernetes.io/name%3Dwg-portal") || { log "cannot list wg-portal pods"; sleep "$INTERVAL"; continue; }
+      # Every wg-portal pod that still exists, Terminating ones included: with maxSurge 0 the old pod is marked for
+      # deletion before its replacement exists, and that window must not hand the record to the Lease.
+      total=$(printf '%s' "$pods" | jq -r '.items | length')
+      nodes=$(printf '%s' "$pods" | jq -r '[.items[] | select(.metadata.deletionTimestamp == null)
+                 | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .spec.nodeName] | unique | .[]')
+      n=$(printf '%s' "$nodes" | grep -c . || true)
+      source=""
+      if [ "$n" -eq 1 ]; then
+        # wg-portal is the hub while it runs; the Lease never overrides it. Say so when they differ.
+        source="wg-portal"
+        ln=$(lease_node 2>/dev/null || true)
+        if [ -n "$ln" ] && [ "$ln" != "$nodes" ]; then
+          noteonce "NOTE wg-hub-1 Lease holder is on $ln but wg-portal is on $nodes - following wg-portal"
+        else
+          last_note=""
+        fi
+      elif [ "$total" -eq 0 ]; then
+        # No wg-portal pod at all (scaled to 0 at the cutover): follow the Lease holder. A wg-portal pod
+        # that exists but is not Ready (restarting) does NOT hand over to the Lease.
+        nodes=$(lease_node 2>/dev/null || true)
+        if [ -n "$nodes" ]; then source="wg-hub-1 Lease"; else logonce "no wg-portal pod and no fresh wg-hub-1 holder - leaving the record alone"; fi
+      else
+        logonce "$n ready of $total wg-portal pods (need exactly 1 ready) - leaving the record alone"
+      fi
+      if [ -n "$source" ]; then
+        ip=$(k8s "/api/v1/nodes/$nodes" | jq -r '.status.addresses[] | select(.type == "InternalIP") | .address' | grep -E '^[0-9.]+$' | head -1)
+        case " $NODE_IPS " in
+          *" $ip "*)
+            rec=$(cf "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records?type=A&name=$RECORD_NAME") \
+              && id=$(printf '%s' "$rec" | jq -r '.result | if length == 1 then .[0].id else empty end') \
+              && cur=$(printf '%s' "$rec" | jq -r '.result[0].content')
+            if [ -z "${id:-}" ]; then
+              log "expected exactly one A record for $RECORD_NAME - not touching it"
+            elif [ "$cur" != "$ip" ]; then
+              log "MOVING $RECORD_NAME $cur -> $ip (hub is on $nodes, from $source)"
+              if cf -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records/$id" \
+                   --data "{\"content\":\"$ip\"}" >/dev/null; then
+                date +%s > /tmp/last-success; last_msg=""
+              else
+                log "PATCH failed"
+              fi
+            else
+              date +%s > /tmp/last-success; last_msg=""
+            fi
+            ;;
+          *) log "node $nodes InternalIP '$ip' is not one of NODE_IPS - refusing to publish it" ;;
+        esac
+      fi
+      sleep "$INTERVAL"
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hub-dns-follow
+  namespace: wg-portal
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: hub-dns-follow }
+  template:
+    metadata:
+      labels: { app: hub-dns-follow }
+    spec:
+      serviceAccountName: hub-dns-follow
+      priorityClassName: orbit-critical
+      imagePullSecrets: [{ name: ghcr-pull }]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      tolerations:
+        - { key: actions-runner, operator: Equal, value: "true", effect: NoSchedule }
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      containers:
+        - name: follow
+          # infrastructure/images/wg-hub-tools (curl, jq).
+          image: ghcr.io/example-org/wg-hub-tools@sha256:8373894c464800047209f3085e05cfd6886b99e4138bf022a1f93856cfb935a3
+          command: ["/bin/sh", "/scripts/follow.sh"]
+          envFrom: [{ configMapRef: { name: hub-dns-follow } }]
+          env:
+            - name: CF_TOKEN
+              valueFrom: { secretKeyRef: { name: hub-dns-follow-cloudflare, key: api-token } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          # Fails if the record was not confirmed for five minutes, so a stuck
+          # loop crash-loops instead of going silent.
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'test -s /tmp/last-success && [ $(( $(date +%s) - $(cat /tmp/last-success) )) -le 300 ]']
+            initialDelaySeconds: 120
+            periodSeconds: 60
+            failureThreshold: 3
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap: { name: hub-dns-follow, items: [{ key: follow.sh, path: follow.sh }] }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }

@@ -1,0 +1,74 @@
+# Reference app 2 of 3, the application half: PostgREST turns the notes table
+# into a read-only JSON API. The connection string comes from the secret
+# CloudNativePG generates (demo-pg-app); nothing is typed in here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: notes-api
+  namespace: demo-db
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notes-api
+  namespace: demo-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notes-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: notes-api
+    spec:
+      serviceAccountName: notes-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgrest
+          image: docker.io/postgrest/postgrest:v14.18@sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf
+          env:
+            - name: PGRST_DB_URI
+              valueFrom:
+                secretKeyRef:
+                  name: demo-pg-app
+                  key: uri
+            - { name: PGRST_DB_SCHEMAS, value: public }
+            - { name: PGRST_DB_ANON_ROLE, value: web_anon }
+            - { name: PGRST_SERVER_PORT, value: "3000" }
+            - { name: PGRST_ADMIN_SERVER_PORT, value: "3001" }
+          ports:
+            - { name: http, containerPort: 3000 }
+            - { name: admin, containerPort: 3001 }
+          readinessProbe:
+            httpGet: { path: /ready, port: admin }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /live, port: admin }
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notes-api
+  namespace: demo-db
+spec:
+  selector:
+    app.kubernetes.io/name: notes-api
+  ports:
+    - { name: http, port: 80, targetPort: http }

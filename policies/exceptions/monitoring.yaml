@@ -1,0 +1,20 @@
+# Host-access allowlist entry: the reason is the annotation below. Review it with the
+# manifests of the namespace, and delete the exception when the need goes away.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: host-access-monitoring
+  namespace: kyverno
+  annotations:
+    orbit.io/reason: node-exporter reads the node's own network, /proc, /sys and root filesystem, and
+      promtail reads the node's pod logs under /var/log/pods; neither can see the node from inside a pod
+      network.
+spec:
+  policyRefs:
+  - name: restrict-host-network
+    kind: ValidatingPolicy
+  - name: restrict-host-path
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: namespace-is-monitoring
+    expression: object.metadata.namespace == 'monitoring'

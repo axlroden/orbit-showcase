@@ -1,0 +1,16 @@
+# Per-app reconciler ServiceAccounts, their namespaced bindings and the
+# namespaces they bind into. Applied by the cluster reconciler; every app
+# Kustomization depends on it, so a binding exists before the app that needs it.
+# It also carries the platform's bindings into app namespaces (secret-pairing,
+# wg-hub-admin-guard): infrastructure applies before these namespaces exist.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-tenancy
+  namespace: flux-system
+spec:
+  path: ./apps/tenancy
+  serviceAccountName: cluster-reconciler
+  dependsOn:
+    - name: infra-configs
+  wait: true

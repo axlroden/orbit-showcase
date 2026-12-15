@@ -1,0 +1,355 @@
+# STOPGAP: nightly logical dump of nova to the in-cluster Garage bucket
+# while the Backblaze B2 account is transaction-cap locked (both barman WAL
+# archiving and pg-dump-offsite end in that account).
+# Not off-site protection: Garage is a single node in the same failure domain. It
+# survives losing the database, PVC or namespace, not the cluster or site.
+# Same shape as pg-dump-offsite.yaml (flags, retry, read-back verification, rclone
+# crypt) so the two can be reconciled once the cap is lifted.
+# The dump is encrypted client-side before it reaches Garage. Do not remove the
+# crypt layer: Garage accepts the SSE-S3 header and discards it, so this is the
+# only encryption there.
+# REMOVE THIS FILE once off-site backups are restored.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nova-dump-garage-stopgap
+  namespace: nova
+spec:
+  # An hour ahead of pg-dump-offsite (03:40) so the two do not contend.
+  schedule: "40 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml); ORB-TTL is the check.
+      ttlSecondsAfterFinished: 21600
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: work
+              emptyDir: {}
+          initContainers:
+            - name: dump
+              image: postgres:17.11-alpine@sha256:d4bb0a8c1b7bb2e29f976d099e7bfb9a5d8858cffe9e46b35cd302cd1f1f8168 # must be >= the CNPG server version (17.x)
+              command: ["sh", "-eu", "-c"]
+              args:
+                - |
+                  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+
+                  # A fresh pod's IP is not always programmed into the CNI
+                  # before the first connect, and a refused connect would
+                  # otherwise fail the whole job. pg-dump-offsite.yaml carries
+                  # the same retry for the same reason - see its comment. Probe
+                  # with a real authenticated round-trip rather than
+                  # pg_isready, so this proves the exact path the dump uses.
+                  i=0
+                  while :; do
+                    if err="$(psql -Atc 'select 1' "$DB_URI" 2>&1 >/dev/null)"; then
+                      break
+                    fi
+                    i=$((i + 1))
+                    if [ "$i" -ge 30 ]; then
+                      echo "FATAL: nova-db-rw unreachable after 60s: $err" >&2
+                      exit 1
+                    fi
+                    sleep 2
+                  done
+                  # Guarded, because under `sh -eu` a bare `[ ... ] && echo`
+                  # exits non-zero when i is 0 and would kill the job here.
+                  if [ "$i" -gt 0 ]; then
+                    echo "nova-db-rw reachable after $i retries"
+                  fi
+
+                  # Cover EVERY database on the cluster, not just nova.
+                  #
+                  # This job shipped dumping `nova` alone, which read as complete
+                  # because every card about the outage was about nova's WAL. The
+                  # nova-db cluster in fact hosts four connectable databases plus
+                  # the empty `postgres` maintenance one, and the job that used to
+                  # cover the other three - pg-dump-offsite - has been failing on
+                  # the same B2 cap since 2026-09-14. MEASURED 2026-09-22
+                  #: zitadel, outline and glitchtip had no off-site
+                  # recovery point anywhere for eight days, while this stopgap
+                  # reported success nightly. zitadel is the identity provider, so
+                  # it was the worst-covered and least-discussed.
+                  #
+                  # zabbix is NOT one of them and must not be wired in here: it is
+                  # a separate CNPG cluster in the zabbix namespace with its own
+                  # zabbix-dump-offsite.yaml. Re-measured 2026-09-22 against
+                  # nova-db-rw, which returns exactly glitchtip, nova, outline,
+                  # postgres, zitadel. An earlier revision of this comment said
+                  # five-including-zabbix, which would send a reader chasing a
+                  # database that was never here. zabbix IS also uncovered on the
+                  # same B2 cap, but that is its own job's problem.
+                  #
+                  # So ask the SERVER what exists rather than carrying a list, and
+                  # fail loudly on any database we have no credential for. This is
+                  # lifted verbatim from pg-dump-offsite.yaml, which already
+                  # learned this exact lesson - see its comment at the same spot.
+                  # The day someone adds a database without wiring its dump, this
+                  # job must go red rather than succeed at a job that no longer
+                  # covers the cluster.
+                  #
+                  # `postgres` is skipped by name - it is the empty maintenance
+                  # database CNPG creates, owned by no app.
+                  found="$(psql -Atc "select datname from pg_database where datallowconn and not datistemplate and datname <> 'postgres' order by datname" "$DB_URI")"
+                  echo "databases on the cluster: $(echo $found | tr '\n' ' ')"
+
+                  missing=""
+                  for db in $found; do
+                    case "$db" in
+                      nova|outline|zitadel|glitchtip) ;;
+                      *) missing="$missing $db" ;;
+                    esac
+                  done
+                  if [ -n "$missing" ]; then
+                    echo "ERROR: no dump credential for:$missing" >&2
+                    echo "Add its <app>-db-role secret to this CronJob and to the case below." >&2
+                    exit 1
+                  fi
+
+                  # Each co-hosted database is dumped by its OWNER role, whose
+                  # password already exists as the <app>-db-role secret the
+                  # Cluster's managed.roles creates. No superuser is introduced
+                  # for backups: enableSuperuserAccess stays false.
+                  for db in $found; do
+                    case "$db" in
+                      nova)
+                        # Same exclusions as pg-dump-offsite: the two history
+                        # tables dominate the dump and are reconstructible
+                        # telemetry, not product state.
+                        echo "pg_dump nova -> /work/nova-$ts.dump (excluding heavy history data)"
+                        pg_dump -Fc -f "/work/nova-$ts.dump" \
+                          --exclude-table-data=radius_acct \
+                          --exclude-table-data='guest_samples*' \
+                          "$DB_URI"
+                        ;;
+                      *)
+                        case "$db" in
+                          outline)   PGPASSWORD="$OUTLINE_PW" ;;
+                          zitadel)   PGPASSWORD="$ZITADEL_PW" ;;
+                          glitchtip) PGPASSWORD="$GLITCHTIP_PW" ;;
+                        esac
+                        export PGPASSWORD
+                        echo "pg_dump $db -> /work/$db-$ts.dump"
+                        pg_dump -Fc -f "/work/$db-$ts.dump" \
+                          -h nova-db-rw -p 5432 -U "$db" "$db"
+                        unset PGPASSWORD
+                        ;;
+                    esac
+                  done
+
+                  # Verify before it counts, and verify to the END of the archive.
+                  # `pg_restore -f /dev/null` decodes the whole file, which is the
+                  # only form of this check that catches a short write:
+                  # `pg_restore -l` reads the table of contents at the FRONT and
+                  # passes happily on a dump that stops halfway. That was
+                  # established against a genuinely truncated dump, not assumed -
+                  # see the header of zabbix-dump-offsite.yaml. This file used to
+                  # carry the weaker `-l` check.
+                  for f in /work/*.dump; do
+                    pg_restore -f /dev/null "$f" >/dev/null \
+                      || { echo "FATAL: $f does not read back to the end" >&2; exit 1; }
+                    echo "verified readable: $f ($(stat -c %s "$f") bytes)"
+                  done
+                  ls -lh /work/
+              env:
+                - name: DB_URI
+                  valueFrom:
+                    secretKeyRef:
+                      name: nova-db-app
+                      key: uri
+                # Owner-role passwords for the co-hosted databases, same secrets as
+                # pg-dump-offsite.
+                - name: OUTLINE_PW
+                  valueFrom: { secretKeyRef: { name: outline-db-role, key: password } }
+                - name: ZITADEL_PW
+                  valueFrom: { secretKeyRef: { name: zitadel-db-role, key: password } }
+                - name: GLITCHTIP_PW
+                  valueFrom: { secretKeyRef: { name: glitchtip-db-role, key: password } }
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                # Four dumps, zitadel/glitchtip in full. Same 512Mi as pg-dump-offsite; raise
+                # both together on OOMKilled.
+                limits: { memory: 512Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+          containers:
+            - name: upload
+              image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              command: ["sh", "-eu", "-c"]
+              args:
+                - |
+                  export RCLONE_CONFIG_G_TYPE=s3
+                  export RCLONE_CONFIG_G_PROVIDER=Other
+                  export RCLONE_CONFIG_G_ENDPOINT=http://garage.garage.svc.cluster.local:3900
+                  export RCLONE_CONFIG_G_REGION=garage
+                  export RCLONE_CONFIG_G_ACCESS_KEY_ID="$ACCESS_KEY_ID"
+                  export RCLONE_CONFIG_G_SECRET_ACCESS_KEY="$ACCESS_SECRET_KEY"
+
+                  # CLIENT-SIDE ENCRYPTION, and it is not optional here.
+                  #
+                  # The first version of this file wrote the dump to Garage in
+                  # the clear. MEASURED on the live bucket 2026-09-22:
+                  # the stored objects began with the bytes `P G D M P`, and
+                  # `pg_restore -l` on one listed 948 objects including
+                  # `TABLE DATA public service_tokens`, `public hotel_api_tokens`,
+                  # `public discovery_credential_material`, `public sessions` and
+                  # `mdm users`. So the whole credential surface of nova was
+                  # readable by anything holding the Garage bucket key.
+                  #
+                  # That is the exact exposure nova-db.yaml moved barman OFF
+                  # Garage to avoid - its comment block says these backups are
+                  # "a COMPLETE SECOND COPY of the database - every credential
+                  # column included" and that the API path is "the wider one".
+                  # This job reopened that path by a different door while the
+                  # manifest next to it still claimed it was closed.
+                  #
+                  # SSE cannot fix it: Garage v2.3.0 accepts
+                  # x-amz-server-side-encryption and silently discards it (see
+                  # the unpublished backup-encryption-garage.md - it never echoes the header
+                  # back, while echoing SSE-C correctly on the next request). So
+                  # the only thing that encrypts here is a key WE hold, which is
+                  # what rclone crypt gives and what pg-dump-offsite already uses.
+                  #
+                  # The key is reused from pg-dump-offsite (offsite-backup-b2's
+                  # B2_CRYPT_PASSPHRASE / B2_CRYPT_SALT) deliberately: one key
+                  # restores any nova dump, and that secret is NOT readable with
+                  # the Garage bucket credential, so this genuinely narrows the
+                  # reader set rather than relabelling it. Residual, stated
+                  # rather than skipped: the key lives in this cluster, so a
+                  # cluster-wide compromise still reads both copies. It defends
+                  # against the Garage bucket key and against a node disk read.
+                  #
+                  # Crypt root is the stopgap-dumps/ prefix, NOT the bucket root
+                  # that pg-dump-offsite uses. Deliberate: it keeps the prefix
+                  # visible so this temporary tree stays greppable for the
+                  # deletion this file asks for, at the cost of leaking only the
+                  # fact that dumps exist - already stated in this comment.
+                  # TO RESTORE: crypt over g:nova-backups/stopgap-dumps with
+                  # those two secret values, then `rclone cat dst:<name>`.
+                  export RCLONE_CONFIG_DST_TYPE=crypt
+                  export RCLONE_CONFIG_DST_REMOTE="g:nova-backups/stopgap-dumps"
+                  RCLONE_CONFIG_DST_PASSWORD="$(rclone obscure "$B2_CRYPT_PASSPHRASE")"
+                  RCLONE_CONFIG_DST_PASSWORD2="$(rclone obscure "$B2_CRYPT_SALT")"
+                  export RCLONE_CONFIG_DST_PASSWORD RCLONE_CONFIG_DST_PASSWORD2
+
+                  # --s3-no-check-bucket: the scoped key has object rights on
+                  # nova-backups but cannot CreateBucket, and rclone's default
+                  # pre-flight bucket check would fail the upload on that.
+                  echo "uploading encrypted dump to g:nova-backups/stopgap-dumps/"
+                  rclone copy /work dst: \
+                    --s3-no-check-bucket --include '*.dump'
+
+                  # Read the object back THROUGH the crypt layer and compare
+                  # checksums. Two reasons this is a checksum and not a size:
+                  # a size check would pass on an object we can no longer
+                  # decrypt, and this job's whole purpose is a restorable copy.
+                  # Without a read-back the job would be trusting its own write,
+                  # which is the failure mode that let the B2 outage run for five
+                  # days - every layer reported success while nothing landed.
+                  for f in /work/*.dump; do
+                    name="$(basename "$f")"
+                    want="$(sha256sum "$f" | cut -d' ' -f1)"
+                    got="$(rclone cat "dst:$name" --s3-no-check-bucket | sha256sum | cut -d' ' -f1)"
+                    if [ "$want" != "$got" ]; then
+                      echo "FATAL: $name does not read back identically through crypt" >&2
+                      echo "  local  sha256 $want" >&2
+                      echo "  remote sha256 $got" >&2
+                      exit 1
+                    fi
+                    echo "verified decryptable in bucket: $name ($(stat -c %s "$f") bytes, sha256 $want)"
+                  done
+
+                  # Remove the PLAINTEXT dumps written before encryption was
+                  # added. Safe by construction and ordered deliberately: this
+                  # runs only after the encrypted copy above verified, and
+                  # crypt-encrypted objects have opaque names with no extension
+                  # (measured: `mpf00ch2unu09q8surmd97j32k`), so matching
+                  # '*.dump' on the RAW remote hits exactly the legacy plaintext
+                  # and cannot touch the copy we just proved. Self-limiting:
+                  # once they are gone this loop finds nothing. Delete this
+                  # block, and the legacy note, when the stopgap goes.
+                  rclone lsf g:nova-backups/stopgap-dumps/ --s3-no-check-bucket \
+                    --include '*.dump' | while read -r legacy; do
+                    [ -n "$legacy" ] || continue
+                    echo "  deleting PLAINTEXT legacy dump $legacy"
+                    rclone deletefile "g:nova-backups/stopgap-dumps/$legacy" --s3-no-check-bucket
+                  done
+
+                  # Keep the last 7, matching pg-dump-offsite's retention.
+                  # Through the crypt remote, so the names sort by the timestamp
+                  # in them: the raw names are encrypted and sort meaninglessly.
+                  # PER DATABASE, which is load-bearing now that this job dumps
+                  # four of them. The previous version listed every object and
+                  # ran `sort | head -n -7`. Names sort by database prefix FIRST
+                  # (glitchtip-, nova-, outline-, zitadel-), so once four
+                  # databases are in the bucket a global "keep the last 7" keeps
+                  # seven zitadel dumps and deletes every nova, outline and
+                  # glitchtip copy - it would have destroyed the very dumps this
+                  # change adds, on the first run that reached 8 objects.
+                  # Retention is per database, matching pg-dump-offsite.
+                  # The database list comes from what THIS RUN WROTE into /work,
+                  # not from a shell variable and not from the bucket listing.
+                  # Two reasons, both learned in pg-dump-offsite.yaml:
+                  #   - `$found` is set in the INIT container and does not exist
+                  #     in this one, so a `for db in $found` here iterates over
+                  #     nothing and silently prunes nothing.
+                  #   - enumerating the bucket would let this job delete objects
+                  #     written by a different job under a retention rule that job
+                  #     never agreed to.
+                  # /work is the shared emptyDir, so it is the one list that is
+                  # both in scope here and authoritative for this run.
+                  ls /work/*.dump >/dev/null 2>&1 || { echo "no dumps in /work" >&2; exit 1; }
+                  echo "pruning to last 7 dumps per database"
+                  ls /work/*.dump | sed 's|.*/||; s/-[0-9]\{8\}T[0-9]\{6\}Z\.dump$//' \
+                    | sort -u | while read -r db; do
+                    rclone lsf dst: --s3-no-check-bucket \
+                      | grep "^$db-[0-9]\{8\}T[0-9]\{6\}Z\.dump$" \
+                      | sort | head -n -7 | while read -r old; do
+                      [ -n "$old" ] || continue
+                      echo "  delete $old"
+                      rclone deletefile "dst:$old" --s3-no-check-bucket
+                    done
+                  done
+                  echo "nova-dump-garage-stopgap: done"
+              envFrom:
+                - secretRef:
+                    name: nova-db-backup-s3
+              env:
+                # Client-side crypt key, shared with pg-dump-offsite.
+                - name: B2_CRYPT_PASSPHRASE
+                  valueFrom:
+                    secretKeyRef:
+                      name: offsite-backup-b2
+                      key: B2_CRYPT_PASSPHRASE
+                - name: B2_CRYPT_SALT
+                  valueFrom:
+                    secretKeyRef:
+                      name: offsite-backup-b2
+                      key: B2_CRYPT_SALT
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }

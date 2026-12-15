@@ -1,0 +1,22 @@
+# The apps parent: renders apps/kustomization.yaml, which lists one ks.yaml
+# per app (and per runner pool). Those children are the Kustomizations that
+# apply the app manifests, each with its own blast radius. This parent only
+# ever applies Kustomization objects, so it needs no SOPS decryption.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps
+  namespace: flux-system
+spec:
+  serviceAccountName: reconciler-ks-parent
+  dependsOn:
+    - name: infra-configs
+  interval: 1h
+  retryInterval: 2m
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./apps
+  prune: true
+  wait: true

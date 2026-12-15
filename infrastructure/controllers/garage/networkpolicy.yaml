@@ -1,0 +1,54 @@
+# Default-deny ingress for garage; consumers are allow-listed explicitly:
+#   - traefik: S3 API (3900) and website (3902), including apps using
+#     https://s3.example.com;
+#   - nova: CNPG WAL archiving and base backups (3900);
+#   - monitoring: loki chunks (3900), garage admin metrics scrape (3903);
+#   - intra-namespace: offsite-backup CronJob and garage-configure Job.
+# Add any new direct consumer here. Ingress-only; egress open.
+#
+# The traefik namespaceSelector alone cannot match (Traefik is hostNetwork), so
+# the ipBlock rule carries BOTH node address families: WAN /32s and each node's
+# flannel.1 /32, since cross-node hostNetwork Traefik arrives from the latter.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: garage
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {} # intra-namespace (offsite-backup + configure Job)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports:
+        - protocol: TCP
+          port: 3900
+        - protocol: TCP
+          port: 3902
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nova
+      ports:
+        - protocol: TCP
+          port: 3900
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 3900
+        - protocol: TCP
+          port: 3903

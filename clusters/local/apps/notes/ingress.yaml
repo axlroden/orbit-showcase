@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: notes-api
+  namespace: demo-db
+  annotations:
+    cert-manager.io/cluster-issuer: demo-selfsigned
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [notes.demo.localhost]
+      secretName: notes-tls
+  rules:
+    - host: notes.demo.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: notes-api
+                port:
+                  name: http

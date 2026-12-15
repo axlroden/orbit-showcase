@@ -1,0 +1,13 @@
+# Machine-config patch for the demo's Talos-in-Docker node (DEMO_PROVIDER=talos).
+# Same two settings production's Talos config carries for the same reasons:
+# the single node runs workloads, and local-path-provisioner's directory is a
+# kubelet extra mount so pods can reach the volumes it creates.
+cluster:
+  allowSchedulingOnControlPlanes: true
+machine:
+  kubelet:
+    extraMounts:
+      - destination: /var/mnt/local-path
+        type: bind
+        source: /var/mnt/local-path
+        options: [bind, rshared, rw]

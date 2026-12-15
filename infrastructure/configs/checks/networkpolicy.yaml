@@ -1,0 +1,11 @@
+# The checks are CronJobs that only call out (the API server, the metrics
+# store); nothing connects to them, so no ingress is allowed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: platform-checks
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress

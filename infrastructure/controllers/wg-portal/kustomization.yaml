@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# nova's wg-hub-agent and the hub helpers. wg-portal itself was removed in
+# slice N7 (2026-11-11); the namespace keeps its name until a rename pass.
+resources:
+  - namespace.yaml
+  - ghcr-pull.sops.yaml
+  - wg-hub-1-keys.sops.yaml
+  - wg-hub-2-keys.sops.yaml
+  - wg-hub-1-seal.sops.yaml
+  - wg-hub-1-db.sops.yaml
+  - wg-hub-2-db.sops.yaml
+  - wg-hub-2-seal.sops.yaml
+  - wg-hub-agent.yaml
+  - hub-snat.yaml
+  - hub-admin-guard.yaml
+  - hub-port-wall.yaml
+  - hub-dns-follow-cloudflare.sops.yaml
+  - hub-dns-follow.yaml
+  - hub-dns-follow-2.yaml
+  - hub-route.yaml
+  - networkpolicy.yaml
+  - limit-range.yaml

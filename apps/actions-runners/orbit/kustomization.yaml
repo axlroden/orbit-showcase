@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# See nova/kustomization.yaml for why this does not import ../base.
+# Secret-pairing RoleBinding from the shared component; see its header.
+components:
+  - ../../../components/helmrelease-defaults
+  - ../components/secret-pairing-rolebinding
+resources:
+  - orbit-release.yaml
+  - quota.yaml
+  - limit-range.yaml
+  - runner-networkpolicy.yaml
+  - orbit-github-app-secret-contract.yaml
+  - orbit-actions-runner-github-app.sops.yaml
+patches:
+  - target: { kind: RoleBinding, name: secret-pairing }
+    patch: |
+      - op: replace
+        path: /metadata/namespace
+        value: actions-runners-orbit
+configMapGenerator:
+  - name: orbit-release-pin
+    namespace: nova
+    files:
+      - orbit-release.yaml
+generatorOptions:
+  disableNameSuffixHash: true

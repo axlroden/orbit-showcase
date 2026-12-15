@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: netcup-auto-rollback-watch-token
+    namespace: monitoring
+type: Opaque
+stringData:
+    scp_refresh_token: ENC[AES256_GCM,data:q4F91zbwczX1TNM6VeOGLuHoWJUOgw==,iv:qqcXGi5rufEyXhSWd886ZqpVMahoJZ/HTSp9RDBIf2E=,tag:tTeUyLbuvnKWz2CMyIAORw==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxL0E4SXgxZXZvKy9TNDE2
+            NUxPOFNjQWluMjl5RXFyYlp2MWI4WGwxR1NVCm5pL2x6SU9DT2FGcEUwWGlkSnV4
+            V2NKRXJKZWYxZ24wVG1TTHNyQmIrZk0KLS0tIE52Smp3dkFaNjRnNkZSWGx0WGxs
+            eDJpRzNvZlpmeVRURHdUcHdGYnFWN1kKlvomkwgpBodSaMfYzVqJfNXc6T9q2bY8
+            Lsh3meymsVf6Vci6oHXkUISP0Inl3Q2n9t98to3/W9UFJXCEQhdhew==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:uyPrwkJ6vG0tICK8M1qcn3kmi4Ndtcq4XjHrJGByP5uOWqEXlGeqpAvhOtFI9Xuy2AaFSHDu1ioxudSbjDZ2OmrYxYHhH425TaOhSIkoPR6VZExaE+Q5uyNZ+JtzdZLeILY39ndTZyurQ5leeftcumqa+hqmKDa8QLd1uVeespc=,iv:C8Wd9koBEybzrGiE/SvAbgaPZSUv8VYYLfn1WNp3SIs=,tag:Tlwl+RdpoXDwNTyLjQo2XA==,type:str]
+    version: 3.13.3

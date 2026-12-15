@@ -1,0 +1,17 @@
+# Host-access allowlist entry: the reason is the annotation below. Review it with the
+# manifests of the namespace, and delete the exception when the need goes away.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: host-access-traefik
+  namespace: kyverno
+  annotations:
+    orbit.io/reason: The ingress DaemonSet binds ports 80 and 443 on each node's own address (the unpublished traefik-hostnetwork-dns.md);
+      there is no cloud load balancer in front of the three nodes.
+spec:
+  policyRefs:
+  - name: restrict-host-network
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: namespace-is-traefik
+    expression: object.metadata.namespace == 'traefik'

@@ -1,0 +1,40 @@
+# Defaults for every Flux Kustomization in clusters/local, the demo twin of
+# components/flux-defaults. Applied at build time (JSON6902), so a child states
+# only what is specific to it: path, dependsOn, wait.
+#
+# The source is the OCIRepository `orbit-demo` that scripts/demo/up.sh feeds from
+# the working tree, not a GitRepository: the demo reconciles the checkout you
+# are looking at, uncommitted edits included, and needs no Git host or token.
+#
+# Intervals are short because a laptop has nobody waiting for a drift sweep:
+# an edit is pushed with `make demo-sync` and picked up within the minute.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+    patch: |-
+      - op: add
+        path: /spec/sourceRef
+        value:
+          kind: OCIRepository
+          name: orbit-demo
+      - op: add
+        path: /spec/interval
+        value: 5m
+      - op: add
+        path: /spec/retryInterval
+        value: 30s
+      - op: add
+        path: /spec/timeout
+        value: 10m
+      - op: add
+        path: /spec/prune
+        value: true
+      - op: add
+        path: /spec/decryption
+        value:
+          provider: sops
+          secretRef:
+            name: sops-age

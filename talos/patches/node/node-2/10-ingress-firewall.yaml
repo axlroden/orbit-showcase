@@ -1,0 +1,267 @@
+# Talos host ingress firewall. STAGE 2b (50000 and
+# 6443 narrowed). Running on node-2, the
+# WireGuard hub, since 2026-11-04 (last node; umb and m92 run the same rules).
+# Same rules as m92's copy, plus UDP 1814-1815 in the hub-services rule for
+# the unpublished freeradius app (externalIPs 10.15.0.1 and this node's public 203.0.113.14;
+# not deployed when this was applied). All three nodes run it. Folding the three
+# copies into patches/all/ is a separate change (the copies differ in the
+# umb-only hostPorts 445 and 2000, and in 1814-1815 here).
+#
+# Why here and not at netcup: the netcup layer counts every source IP as a
+# rule (500 per account) and does not track UDP return state
+# (../netcup-firewall-mechanism.md). Talos nftables is stateful
+# (established/related replies are allowed), so none of the "return leg" rules
+# that policy needed exist here. Today NO node has a netcup policy attached
+# (checked 2026-11-03: userPolicies [] on 100002/100003/100004), so this is the
+# only host-level protection once applied.
+#
+# `ingress: block` drops anything unmatched. If :50000 is ever closed by a
+# mistake the repair needs the Talos API, so: stage 1 kept 6443 and 50000 open
+# to the world (stage 2 narrows both; see ingress-talos-api and ingress-admin-apis), and the
+# FIRST apply uses `--mode try` (the node reverts to its
+# previous config by itself after the try timeout). Rollback after a
+# committed apply: remove the file from patches/, `topf apply` (or
+# `talosctl apply-config` the old render), and if :50000 is unreachable use the
+# netcup console / rescue boot.
+#
+# Source sets used below (nodes node-2, node-3, node-4):
+#   node v4   203.0.113.14, 203.0.113.15, 203.0.113.17
+#   KubeSpan  fd34:cc1d:ee5e:bd02::/64  (inter-node traffic and KubePrism
+#             arrive from these ULAs, not from the v4 addresses)
+#   pods      10.244.0.0/16  (a pod talking to a host port on ITS OWN node
+#             arrives with the pod IP; from another node it is masqueraded to
+#             that node's address)
+# The nodes have no global IPv6 address (ens3 carries only fe80::), so the ULA
+# rows are the whole v6 story.
+# IMPORTANT: block mode also installs a PREROUTING chain
+# that runs BEFORE kube-proxy/portmap DNAT and drops every new TCP/UDP packet
+# addressed to ANY node address unless a rule matches. So hostPorts,
+# externalIPs and NodePorts are firewalled although nothing listens on the
+# host; netstat cannot show them. Before each apply run
+# `kubectl get pods,svc -A -o wide` for hostPort/externalIP/NodePort on the
+# target node and compare with the rules below. Source: Talos
+# internal/app/machined/pkg/controllers/network/nftables_chain_config.go.
+# 1814-1815/udp is pre-opened for the unpublished freeradius app (not deployed). A rule matches
+# on port only, so on this node it is open to ANY source on the public
+# 203.0.113.14 as well as on 10.15.0.1. When freeradius ships, split it into its
+# own rule limited to the lab box source and the wg0 ranges.
+# ICMP: Talos accepts it in block mode but rate-limits to 5 pkt/s, so blackbox
+# or Zabbix ICMP probes of node IPs may flap under load.
+# Governs HOST ingress only; pod-to-pod traffic is NetworkPolicy's job.
+---
+apiVersion: v1alpha1
+kind: NetworkDefaultActionConfig
+ingress: block
+---
+# Traefik (hostNetwork, only on the nodes that run it). Open everywhere so one
+# patch fits all nodes.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-traefik-public
+portSelector:
+  ports:
+    - 80
+    - 443
+  protocol: tcp
+ingress:
+  - subnet: 0.0.0.0/0
+  - subnet: ::/0
+---
+# KubeSpan (51820, every node) and the wg-portal hub (51820-51822, wherever the
+# hub runs: it is hostNetwork and can sit on any node). Peers roam, any source.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-wireguard
+portSelector:
+  ports:
+    - 51820-51822
+  protocol: udp
+ingress:
+  - subnet: 0.0.0.0/0
+  - subnet: ::/0
+---
+# STAGE 2b: Kubernetes API only from the nodes, KubeSpan, pods,
+# the staff WireGuard tunnels and Cloudflare.
+#   pods 10.244.0.0/16: every in-cluster client (Flux, controllers, runners)
+#     reaches the API via the kubernetes Service, which DNATs to a node IP:6443;
+#     from another node the source is flannel's 10.244.N.0. Dropping this row
+#     cuts the whole cluster off from its API.
+#   10.16.0.0/24 wg1 (node-2), 10.16.1.0/24 wg3 (node-4): admin
+#     kubectl, e.g. `--server https://10.16.0.1:6443` (the apiserver cert
+#     covers 10.16.0.1).
+#   Cloudflare's published v4 ranges (https://www.cloudflare.com/ips-v4,
+#     fetched 2026-11-21): the k8s.example.com LB monitor connected to 6443
+#     from them until ticket moved it to HTTPS /livez through Traefik on 443
+#     (terraform/lb.tf). Once that monitor reads healthy for every origin, remove
+#     these rows one node at a time (--mode try first, cluster-health after each).
+#     Until then re-check the list when Cloudflare changes it;
+#     a missing range only makes the monitor flap, it does not cut admin access.
+#     This does NOT make 6443 private: 104.24.0.0/14 carries Cloudflare WARP
+#     (the free 1.1.1.1 app) egress and Workers connect() leaves from Cloudflare
+#     space, so anyone can still reach the apiserver's TLS and pre-auth surface.
+#     Closing that is the node-by-node step above.
+# A new node (4th node, or a rebuild on a new IP): add its IP here AND in
+# ingress-talos-api on every node BEFORE it joins, or its kubelet and join
+# traffic to the other nodes' 6443 is dropped.
+# A kubeconfig that points at a node public IP or k8s.example.com from outside
+# the tunnels stops working. Rollback: put back `0.0.0.0/0` and `::/0` and apply.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-admin-apis
+portSelector:
+  ports:
+    - 6443
+  protocol: tcp
+ingress:
+  - subnet: 203.0.113.14/32
+  - subnet: 203.0.113.15/32
+  - subnet: 203.0.113.17/32
+  - subnet: fd34:cc1d:ee5e:bd02::/64
+  - subnet: 10.244.0.0/16
+  - subnet: 10.16.0.0/24
+  - subnet: 10.16.1.0/24
+  - subnet: 173.245.48.0/20
+  - subnet: 103.21.244.0/22
+  - subnet: 103.22.200.0/22
+  - subnet: 103.31.4.0/22
+  - subnet: 141.101.64.0/18
+  - subnet: 108.162.192.0/18
+  - subnet: 190.93.240.0/20
+  - subnet: 188.114.96.0/20
+  - subnet: 197.234.240.0/22
+  - subnet: 198.41.128.0/17
+  - subnet: 162.158.0.0/15
+  - subnet: 104.16.0.0/13
+  - subnet: 104.24.0.0/14
+  - subnet: 172.64.0.0/13
+  - subnet: 131.0.72.0/22
+---
+# STAGE 2a: Talos API (apid) only from the three nodes, KubeSpan and
+# the wg1 admin tunnel (10.16.0.0/24, UDP 51821, lives on THIS node only).
+# Also, since ticket, the wg3 staff tunnel (10.16.1.0/24, hub 2, UDP 51821): hub 2 lives on
+# umb-39t, so here talosctl over wg3 arrives masqueraded as umb's address (already admitted):
+# this entry matters only if hub 2 moves to this node. Apply
+# with --mode try, one node at a time.
+# talosctl over the tunnel: `-e 10.16.0.1`, never the LB name. If this node is
+# down the tunnel is down too: repair via the netcup console (server ids in
+# ../../../nodes.md). Rollback: restore the previous
+# `ingress-admin-apis` block (6443 + 50000, 0.0.0.0/0 and ::/0) and apply.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-talos-api
+portSelector:
+  ports:
+    - 50000
+  protocol: tcp
+ingress:
+  - subnet: 203.0.113.14/32
+  - subnet: 203.0.113.15/32
+  - subnet: 203.0.113.17/32
+  - subnet: fd34:cc1d:ee5e:bd02::/64
+  - subnet: 10.16.0.0/24
+  - subnet: 10.16.1.0/24
+---
+# Cluster-internal TCP, from the other nodes, KubeSpan and local pods:
+#   2379-2380  etcd            10250  kubelet (apiserver, metrics)
+#   10256      kube-proxy      50001  trustd
+#   9100       node-exporter   9101   traefik metrics
+#   20244-20245 kube-router    8787   wg-portal metrics (hub, any node)
+#   8888       wg-portal UI (Traefik on another node dials the hub's host IP)
+#   9586-9587  wg-hub-agent metrics (hub pod / node role), scraped cross-node
+# 8080 (traefik dashboard) is deliberately absent. Kubelet probes come from the
+# node itself (loopback path), so they need no rule.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-cluster-internal-tcp
+portSelector:
+  ports:
+    - 2379-2380
+    - 8787
+    - 8888
+    - 9100-9101
+    - 9586-9587
+    - 10250
+    - 10256
+    - 20244-20245
+    - 50001
+  protocol: tcp
+ingress:
+  - subnet: 203.0.113.14/32
+  - subnet: 203.0.113.15/32
+  - subnet: 203.0.113.17/32
+  - subnet: fd34:cc1d:ee5e:bd02::/64
+  - subnet: 10.244.0.0/16
+---
+# flannel VXLAN. OMITTING THIS PARTITIONS THE POD NETWORK. Node-only sources.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-flannel-vxlan
+portSelector:
+  ports:
+    - 4789
+  protocol: udp
+ingress:
+  - subnet: 203.0.113.14/32
+  - subnet: 203.0.113.15/32
+  - subnet: 203.0.113.17/32
+  - subnet: fd34:cc1d:ee5e:bd02::/64
+---
+# Belt and braces: Talos itself auto-allows pod/service CIDR to the host DNS
+# (169.254.116.108:53) in block mode when forwardKubeDNSToHost is on, and it
+# accepts everything arriving on the kubespan interface, so these rows and the
+# ULA source above are redundant on purpose.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-pod-host-dns
+portSelector:
+  ports:
+    - 53
+  protocol: udp
+ingress:
+  - subnet: 10.244.0.0/16
+---
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-pod-host-dns-tcp
+portSelector:
+  ports:
+    - 53
+  protocol: tcp
+ingress:
+  - subnet: 10.244.0.0/16
+---
+# Hub services on 10.15.0.1 / 10.16.0.1. Those are NODE ADDRESSES on whichever
+# node holds the hub (it floats), so the prerouting chain filters them there.
+# nova-radius 1812-1813/udp, dnsdist 53 (externalIPs), li-collector 2055/udp,
+# gateway-syslog 5514-5515 (hostPort on 10.15.0.1). Source is not narrowed: the
+# senders are hotel gateways and their LANs behind wg0. For 53, 1812-1813, 2055
+# and 5514-5515 the services bind only to the private 10.15.0.1, so the open
+# source exposes nothing. 1814-1815 is the exception: freeradius also uses the
+# public 203.0.113.14 (see the header), so that pair IS open to the internet
+# on this node once freeradius ships.
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-hub-services-udp
+portSelector:
+  ports:
+    - 53
+    - 1812-1813
+    - 1814-1815
+    - 2055
+    - 5514-5515
+  protocol: udp
+ingress:
+  - subnet: 0.0.0.0/0
+  - subnet: ::/0
+---
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: ingress-hub-services-tcp
+portSelector:
+  ports:
+    - 53
+    - 5514-5515
+  protocol: tcp
+ingress:
+  - subnet: 0.0.0.0/0
+  - subnet: ::/0

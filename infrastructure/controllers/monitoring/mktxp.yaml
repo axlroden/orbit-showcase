@@ -1,0 +1,263 @@
+# mktxp - pulls RouterOS metrics from MikroTik boxes over the WireGuard tunnel (read-only
+# account) and re-exports them on :49090 for the `mktxp` job in victoria-metrics.yaml.
+# Targets come from nova's token-gated GET /api/v1/metrics/mikrotik-targets via the
+# refresh CronJob below, not from this file.
+---
+# Static settings. The router list is mktxp-targets below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mktxp-config
+  namespace: monitoring
+data:
+  # Read-only creds come from the mktxp-secret env, never from this file.
+  _mktxp.conf: |
+    [MKTXP]
+    listen = '0.0.0.0:49090'
+    socket_timeout = 5
+    initial_delay_on_failure = 120
+    max_delay_on_failure = 900
+    delay_inc_div = 5
+    bandwidth = False
+    bandwidth_test_interval = 600
+    verbose_mode = False
+    fetch_routers_in_parallel = True
+    max_worker_threads = 5
+    max_scrape_duration = 30
+    total_max_scrape_duration = 90
+---
+# The router list, owned by the refresh CronJob, not by Flux: Flux creates it
+# once with the empty starter (ssa: IfNotPresent) and never resets it, and the
+# job patches its data with nova's answer. Reloader restarts mktxp on a change,
+# because mktxp has no hot-reload. Not a Secret: router credentials come from
+# mktxp-secret env, this holds only host entries.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mktxp-targets
+  namespace: monitoring
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+data:
+  mktxp.conf: |
+    # Populated at runtime from nova /api/v1/metrics/mikrotik-targets.
+    # Empty here so mktxp boots cleanly on a fresh cluster.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mktxp
+  namespace: monitoring
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  # mktxp crash-loops with zero router sections (stalling the Flux chain): keep at 0
+  # until the first mikrotik gateway exists in nova.
+  replicas: 0
+  selector:
+    matchLabels:
+      app: mktxp
+  template:
+    metadata:
+      labels:
+        app: mktxp
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      # mktxp reads both files from one writable dir; the initContainer copies the
+      # static settings and the current router list into it at every start.
+      initContainers:
+        - name: seed-config
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          resources:
+            requests: { cpu: 5m, memory: 8Mi }
+            limits: { memory: 32Mi }
+          command: ["sh", "-c", "cp /seed/_mktxp.conf /targets/mktxp.conf /mktxp/ && ls -l /mktxp"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: seed, mountPath: /seed }
+            - { name: targets, mountPath: /targets }
+            - { name: conf, mountPath: /mktxp }
+      containers:
+        - name: mktxp
+          # akpw/mktxp publishes only 'latest' and stable-<timestamp> tags (no semver).
+          image: ghcr.io/akpw/mktxp:stable-20240317134614
+          # The image reads its config from WorkingDir /mktxp (ignores a custom -cd for the seed step).
+          args: ["export"]
+          ports:
+            - { name: metrics, containerPort: 49090 }
+          env:
+            - name: MKTXP_RO_USER
+              valueFrom:
+                secretKeyRef: { name: mktxp-secret, key: ro-user }
+            - name: MKTXP_RO_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mktxp-secret, key: ro-password }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 192Mi }
+          volumeMounts:
+            - { name: conf, mountPath: /mktxp }
+      volumes:
+        - name: seed
+          configMap: { name: mktxp-config }
+        - name: targets
+          configMap: { name: mktxp-targets }
+        - name: conf
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mktxp
+  namespace: monitoring
+spec:
+  selector:
+    app: mktxp
+  ports:
+    - { name: metrics, port: 49090, targetPort: 49090 }
+---
+# Refreshes the target list from nova every 15m into the mktxp-targets ConfigMap;
+# Reloader restarts mktxp when it changes. The job needs no pod rights at all: it
+# used to `kubectl cp` into the pod and `rollout restart` it, with a Role that
+# could create pods in this PSA-privileged namespace (node root), and the copy
+# landed in an emptyDir that the restart then threw away.
+# The nova-token in mktxp-secret is a separate copy of nova's NOVA_METRICS_TOKEN: a 401 means they drifted.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mktxp-refresh
+  namespace: monitoring
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      # 6h = JobFailed's window in vmalert.yaml, so a failed Job is deleted only once its alert stops caring.
+      ttlSecondsAfterFinished: 21600
+      template:
+        spec:
+          serviceAccountName: mktxp-refresh
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: refresh
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              env:
+                - name: NOVA_TARGETS_URL
+                  valueFrom:
+                    secretKeyRef: { name: mktxp-secret, key: nova-targets-url }
+                - name: NOVA_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: mktxp-secret, key: nova-token }
+              command:
+                - sh
+                - -c
+                - |
+                  set -e
+                  # Fetch the current target list from nova.
+                  #
+                  # Say WHY, always. This script used to collapse every outcome -
+                  # a 401, an unreachable nova, an unwritable output path - into
+                  # one line reading "not available yet", which is a statement
+                  # about nova. It was wrong, and it misled twice: a stale comment
+                  # in this file concluded the endpoint was disabled, and the
+                  # 2026-08-19 secret rotation found this job's token had not
+                  # matched nova's for an unknown length of time. Neither was the
+                  # actual cause (see the writable-/tmp volume below). A message
+                  # that cannot distinguish its own failure modes is worse than
+                  # no message, because it is read as a diagnosis.
+                  code=$(printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
+                    | curl -sS --config - -o /tmp/mktxp.conf -w '%{http_code}' \
+                         "${NOVA_TARGETS_URL}") || curl_rc=$?
+                  curl_rc=${curl_rc:-0}
+                  if [ "$curl_rc" -ne 0 ]; then
+                    # 23 is curl's write failure - the shape this job shipped
+                    # with for its whole life (readOnlyRootFilesystem and no
+                    # writable /tmp), where NO credential could ever have worked.
+                    echo "FETCH FAILED: curl exit $curl_rc (23=cannot write output, 7=cannot connect) - config unchanged" >&2
+                    exit 1
+                  fi
+                  if [ "$code" != "200" ]; then
+                    echo "FETCH FAILED: nova answered HTTP $code - config unchanged" >&2
+                    [ "$code" = "401" ] && echo "HINT: 401 means this job's nova-token disagrees with nova's NOVA_METRICS_TOKEN - they are separate copies of one value." >&2
+                    exit 1
+                  fi
+                  if [ ! -s /tmp/mktxp.conf ]; then
+                    # An empty body is nova saying "no mikrotik gateways yet".
+                    # Copying it in would blank a working config, so this is a
+                    # deliberate no-op - and it says so rather than implying a
+                    # fetch problem.
+                    echo "nova returned an EMPTY target list (HTTP 200, 0 bytes) - no mikrotik gateways yet, config left as-is"
+                    exit 0
+                  fi
+                  # A merge patch of the same data is a no-op, so an unchanged
+                  # list does not restart mktxp.
+                  kubectl -n monitoring patch configmap mktxp-targets --type merge \
+                    -p "$(jq -n --rawfile c /tmp/mktxp.conf '{data: {"mktxp.conf": $c}}')"
+                  echo "mktxp targets refreshed from nova ($(wc -l </tmp/mktxp.conf) lines) - Reloader restarts mktxp if they changed"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              # /tmp must be writable: with readOnlyRootFilesystem the curl -o exits 23.
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mktxp-refresh
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mktxp-refresh
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["mktxp-targets"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mktxp-refresh
+  namespace: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: mktxp-refresh
+    namespace: monitoring
+roleRef:
+  kind: Role
+  name: mktxp-refresh
+  apiGroup: rbac.authorization.k8s.io

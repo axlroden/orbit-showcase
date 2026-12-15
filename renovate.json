@@ -1,0 +1,160 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Chart, image and action updates arrive as reviewable PRs instead of floating ranges reconciling unattended. The Mend Renovate GitHub App is installed on the example-org org. Policy: runs daily before 5am Europe/Copenhagen, nothing younger than three days, patch and minor split into separate PRs, majors never grouped, at most 10 open and 4 new per hour, a Dependency Dashboard issue lists everything pending. One PR per chart or image so each merge can be verified live on its own (master IS the cluster). Labels carry the update type (renovate:patch/minor/major/digest) and renovate:hard marks platform-critical components (Flux, cert-manager, CloudNativePG, Traefik, storage, monitoring stack, secrets tooling, Talos) that need a live check. No automerge: merging stays a manual step with a flux reconcile and a cluster-health check (a daily routine is planned).",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "Europe/Copenhagen",
+  "schedule": [
+    "before 5am"
+  ],
+  "minimumReleaseAge": "3 days",
+  "labels": [
+    "dependencies"
+  ],
+  "flux": {
+    "managerFilePatterns": [
+      "/(^|/)apps/.+\\.ya?ml$/",
+      "/(^|/)infrastructure/.+\\.ya?ml$/",
+      "/(^|/)clusters/.+\\.ya?ml$/"
+    ]
+  },
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/(^|/)apps/.+\\.ya?ml$/",
+      "/(^|/)infrastructure/.+\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "description": "talos/topf.yaml: talosVersion (siderolabs/talos releases) and kubernetesVersion and data.kubeletVersion (the kubelet image tag Talos ships), annotated with a `# renovate:` line above each",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^talos/topf\\.yaml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\\w+Version: (?<currentValue>\\S+)"
+      ],
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "zitadel core and the login image (our patched build, apps/zitadel/login-image) must run one version. After merging, bump IMAGE_TAG in the unpublished zitadel-login-image.yml workflow and the tag in apps/zitadel/login-deployment.yaml (the unpublished zitadel-login-image check fails until they agree)",
+      "matchPackageNames": [
+        "ghcr.io/zitadel/zitadel",
+        "ghcr.io/zitadel/zitadel-login"
+      ],
+      "groupName": "zitadel core and login"
+    },
+    {
+      "description": "The runner scale-set chart and its controller chart must move together (same release train, one OCIRepository each under infrastructure/sources)",
+      "matchPackageNames": [
+        "ghcr.io/actions/actions-runner-controller-charts/**"
+      ],
+      "groupName": "actions-runner-controller charts"
+    },
+    {
+      "description": "Talos and Kubernetes versions are upgrades of the nodes, not of a manifest: a merge here changes nothing until `topf upgrade` / `talosctl upgrade-k8s` is run (talos/README.md)",
+      "matchFileNames": [
+        "talos/topf.yaml"
+      ],
+      "addLabels": [
+        "renovate:hard",
+        "talos"
+      ]
+    },
+    {
+      "description": "Our own app images are rolled by Flux image automation (build-N tags), not Renovate",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/example-org/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Group non-major monitoring-stack chart bumps into one PR (majors stay separate)",
+      "matchFileNames": [
+        "infrastructure/controllers/monitoring/**"
+      ],
+      "groupName": "monitoring stack",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ]
+    },
+    {
+      "description": "Label by update type",
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "addLabels": [
+        "renovate:patch"
+      ]
+    },
+    {
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "addLabels": [
+        "renovate:minor"
+      ]
+    },
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "addLabels": [
+        "renovate:major"
+      ]
+    },
+    {
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest"
+      ],
+      "addLabels": [
+        "renovate:digest"
+      ]
+    },
+    {
+      "description": "Platform-critical components: bump needs a live check after merge",
+      "matchPackageNames": [
+        "/flux/i",
+        "/cert-manager/",
+        "/kyverno/",
+        "/cloudnative-pg/",
+        "/cnpg/",
+        "/traefik/",
+        "/local-path-provisioner/",
+        "/garage/",
+        "/victoria-metrics/",
+        "/vmalert/",
+        "/alertmanager/",
+        "/loki/",
+        "/promtail/",
+        "/grafana/",
+        "/kube-state-metrics/",
+        "/node-exporter/",
+        "/sops/",
+        "/siderolabs/",
+        "/talos/",
+        "/kube-router/",
+        "/flannel/"
+      ],
+      "addLabels": [
+        "renovate:hard"
+      ]
+    }
+  ],
+  "dependencyDashboard": true,
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 4,
+  "separateMinorPatch": true,
+  "separateMultipleMajor": false,
+  "automerge": false
+}

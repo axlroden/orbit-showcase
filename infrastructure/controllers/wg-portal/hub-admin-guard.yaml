@@ -1,0 +1,170 @@
+# wg-hub-admin-guard: hub-side wall for hotel admin LANs (10.64.0.0/14). wg0 is
+# one flat interface with FORWARD ACCEPT, so without this any pod or gateway on
+# the hub could reach any port on a hotel's management LAN.
+#
+# Chain WG-ADMIN-GUARD in the MANGLE FORWARD hook, rebuilt every INTERVAL in one
+# iptables-restore: replies and staff VPN (wg1, wg3) ACCEPT; pollers get ICMP, UDP/161,
+# TCP/22; everything else DROP. Mangle, not filter: kube-router re-seats its jump
+# at filter FORWARD position 1 and ends in ACCEPT, so filter cannot stay ahead.
+# Pollers (zabbix-server, orb-collector, nova-api; nova runs every
+# credential trial) are read from the API by label on EVERY node, matched on the
+# pre-masquerade pod IP. A poller on another node arrives over flannel.1 with
+# that IP because wg-hub-route exempts 10.64.0.0/14 from the sending node's
+# flannel masquerade; without the exemption it arrives as 10.244.N.0 and is
+# dropped here (fail closed). The Roles that let the guard list those pods are in
+# apps/tenancy/wg-hub-admin-guard.yaml, which applies after the pollers'
+# namespaces exist; this tree applies before them.
+#
+# Fails closed: unreadable or poller-less API leaves the previous chain (or one
+# with no pollers). The chain deliberately survives pod restarts.
+#
+# Admission is by label: whoever can create app=zabbix-server in zabbix,
+# app=orb-collector in orb-collector or app=nova-api in nova gets admin-LAN access.
+# Not covered: hostNetwork pods on the hub (OUTPUT, not FORWARD); a pod that
+# forges a poller's source IP (blind only: replies go to the real poller). The
+# gateway-side firewall from nova is the second wall.
+#
+# Rollback: the rules outlive the pod, so deleting the manifest is NOT enough.
+# On the hub node, from a NET_ADMIN hostNetwork pod:
+#   iptables -t mangle -D FORWARD -o wg0 -d 10.64.0.0/14 -j WG-ADMIN-GUARD   (and -o wg2: this is a DaemonSet, so the jumps stay on EVERY node)
+#   iptables -t mangle -F WG-ADMIN-GUARD; iptables -t mangle -X WG-ADMIN-GUARD
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wg-hub-admin-guard
+  namespace: wg-portal
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wg-hub-admin-guard
+  namespace: wg-portal
+data:
+  INTERVAL: "30"
+  ADMIN_RANGE: "10.64.0.0/14"
+  # Gateway interfaces the wall guards (one per active hub: wg0 hub 1, wg2 hub 2) and the staff VPN interfaces
+  # it lets through (wg1, wg3). ticket.
+  GATEWAY_IFACES: "wg0 wg2"
+  STAFF_IFACES: "wg1 wg3"
+  # namespace/labelSelector, space separated. Add a poller here, and its Role and
+  # RoleBinding in apps/tenancy/wg-hub-admin-guard.yaml.
+  POLLERS: "zabbix/app=zabbix-server orb-collector/app=orb-collector nova/app=nova-api"
+  guard.sh: |
+    set -u
+    CHAIN=WG-ADMIN-GUARD
+    API=${API:-https://kubernetes.default.svc}
+    SA=${SA:-/var/run/secrets/kubernetes.io/serviceaccount}
+    ALIVE=${ALIVE:-/tmp/alive}
+    log() { echo "wg-hub-admin-guard: $*"; }
+    k8s() { curl -fsS --cacert "$SA/ca.crt" -H "Authorization: Bearer $(cat "$SA/token")" "$API$1"; }
+    ipt() { iptables -t mangle "$@"; }
+    jump() { echo "FORWARD -o $1 -d $ADMIN_RANGE -j $CHAIN"; }
+    # No cleanup on TERM: the wall must survive a restart of this pod.
+    trap 'exit 0' TERM INT
+    # One line per poller pod IP. A selector that cannot be read fails the whole
+    # pass (return 1): a partial list would silently cut off the other poller.
+    poller_ips() {
+      for p in $POLLERS; do
+        ns=${p%%/*}; sel=$(printf '%s' "${p#*/}" | sed 's/=/%3D/g')
+        out=$(k8s "/api/v1/namespaces/$ns/pods?labelSelector=$sel&fieldSelector=status.phase%3DRunning") || return 1
+        printf '%s' "$out" | grep -o '"podIP": *"[0-9.]*"' | cut -d'"' -f4
+      done
+    }
+    render() {
+      echo "*mangle"
+      echo ":$CHAIN - [0:0]"
+      # MSS clamp, first and non-terminating: wg0 is MTU 1420 but a
+      # pod's SYN advertises MSS 1410 (pod MTU 1450), so a switch behind a
+      # gateway answers with 1450-byte packets the tunnel cannot carry. Measured
+      # 2026-11-01: SSH key exchange with the default mlkem768x25519 (large
+      # packets) hung, curve25519 worked; DF pings pass up to 1392 bytes and get
+      # "Frag needed (mtu = 1420)" above. Clamping the SYN to the route MTU
+      # makes the far end send segments that fit.
+      echo "-A $CHAIN -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
+      echo "-A $CHAIN -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+      for i in $STAFF_IFACES; do echo "-A $CHAIN -i $i -j ACCEPT"; done
+      for ip in $1; do
+        echo "-A $CHAIN -s $ip -p icmp --icmp-type echo-request -j ACCEPT"
+        echo "-A $CHAIN -s $ip -p udp --dport 161 -j ACCEPT"
+        echo "-A $CHAIN -s $ip -p tcp --dport 22 -j ACCEPT"
+      done
+      echo "-A $CHAIN -j DROP"
+      echo "COMMIT"
+    }
+    last=""
+    while true; do
+      date +%s > "$ALIVE"
+      if ! ips=$(poller_ips); then
+        log "cannot list pollers - keeping the previous chain"
+        # First pass with the API down: still build the wall, with no pollers.
+        if ! ipt -S $CHAIN >/dev/null 2>&1 && render "" | iptables-restore --noflush; then
+          last=" "; log "chain created with no pollers"
+        fi
+      else
+        ips=$(printf '%s\n' "$ips" | grep . | sort -u | tr '\n' ' ')
+        if [ -z "$ips" ] && [ -n "$last" ]; then
+          log "no poller pod found - keeping the previous chain ($last)"
+        elif [ "$ips" != "$last" ] || ! ipt -S $CHAIN >/dev/null 2>&1; then
+          if render "$ips" | iptables-restore --noflush; then
+            [ "$ips" != "$last" ] && log "pollers: ${ips:-none}"
+            last=$ips
+          else
+            log "iptables-restore failed - chain unchanged"
+          fi
+        fi
+      fi
+      # Presence check only (-C), never delete-and-reinsert: nothing else manages
+      # mangle FORWARD, and a re-seat would open a window with no guard.
+      for i in $GATEWAY_IFACES; do
+        ipt -C $(jump "$i") 2>/dev/null || ipt -I $(jump "$i" | sed 's/^FORWARD/FORWARD 1/') || log "failed to install the jump for $i"
+      done
+      sleep "$INTERVAL" & wait $!
+    done
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: wg-hub-admin-guard
+  namespace: wg-portal
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  selector:
+    matchLabels: { app: wg-hub-admin-guard }
+  template:
+    metadata:
+      labels: { app: wg-hub-admin-guard }
+    spec:
+      serviceAccountName: wg-hub-admin-guard
+      priorityClassName: orbit-critical
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      imagePullSecrets: [{ name: ghcr-pull }]
+      # Every node, not pinned to the hub: a pinned guard stayed behind when the
+      # hub moved. The chain is inert where `-o wg0` never matches.
+      tolerations:
+        - { operator: Exists }
+      containers:
+        - name: guard
+          # infrastructure/images/wg-hub-tools: iptables-restore on the nf_tables
+          # backend flannel and kube-router use, and curl.
+          image: ghcr.io/example-org/wg-hub-tools@sha256:8373894c464800047209f3085e05cfd6886b99e4138bf022a1f93856cfb935a3
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/guard.sh"]
+          envFrom: [{ configMapRef: { name: wg-hub-admin-guard } }]
+          securityContext:
+            capabilities: { add: [NET_ADMIN] }
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'test -s /tmp/alive && [ $(( $(date +%s) - $(cat /tmp/alive) )) -le 120 ] && for i in $GATEWAY_IFACES; do iptables -t mangle -C FORWARD -o "$i" -d "$ADMIN_RANGE" -j WG-ADMIN-GUARD || exit 1; done']
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+      volumes:
+        - name: scripts
+          configMap: { name: wg-hub-admin-guard, items: [{ key: guard.sh, path: guard.sh }] }

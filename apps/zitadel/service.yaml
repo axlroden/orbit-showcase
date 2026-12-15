@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: zitadel
+  namespace: zitadel
+  annotations:
+    # ZITADEL multiplexes gRPC/REST on 8080 and needs h2c from Traefik, or the console and API break.
+    traefik.ingress.kubernetes.io/service.serversscheme: h2c
+spec:
+  selector:
+    app: zitadel
+  ports:
+    - name: http2
+      port: 8080
+      targetPort: 8080

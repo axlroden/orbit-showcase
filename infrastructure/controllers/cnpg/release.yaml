@@ -1,0 +1,35 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cloudnative-pg
+  namespace: cnpg-system
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: cloudnative-pg
+    namespace: flux-system
+  values:
+    # Two operators on different nodes: the chart always passes --leader-elect
+    # (lease db9c8771.cnpg.io), so the standby takes over within the lease
+    # duration when the leader's node dies, instead of after a 300s eviction.
+    replicaCount: 2
+    affinity:
+      podAntiAffinity:
+        # preferred, not required: a required rule would stall a rolling
+        # update (the surge pod needs a third node) while a node is down.
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: cloudnative-pg
+                  app.kubernetes.io/instance: cloudnative-pg
+    tolerations:
+      - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi

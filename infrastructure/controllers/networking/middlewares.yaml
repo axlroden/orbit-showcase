@@ -1,0 +1,28 @@
+# Internal-only services (Grafana, Alertmanager, wiki, ...). Traefik is
+# hostNetwork so it sees real client IPs. Allows the operator's public IP
+# (failsafe, works with the VPN down) and the staff VPN (wg1 and wg3); update
+# sourceRange when the operator IP changes.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: internal-allow
+  namespace: traefik
+spec:
+  ipAllowList:
+    sourceRange:
+      - 203.0.113.26/32   # operator public IP (failsafe)
+      - 10.16.0.0/24       # wg1 staff VPN (hub 1)
+      - 10.16.1.0/24       # wg3 staff VPN (hub 2, ticket)
+---
+# Gateway tunnel subnets only (hub 1 and hub 2), for endpoints the boxes call over WG (e.g. Loki
+# push); keeps them off the public internet despite :443 binding every interface.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: gateway-allow
+  namespace: traefik
+spec:
+  ipAllowList:
+    sourceRange:
+      - 10.15.0.0/24       # meridian gateway WG tunnel subnet
+      - 10.15.1.0/24       # hub 2 gateway WG tunnel subnet (wghub2)

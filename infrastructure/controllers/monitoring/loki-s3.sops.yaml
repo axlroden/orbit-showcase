@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: loki-s3
+    namespace: monitoring
+type: Opaque
+stringData:
+    AWS_ACCESS_KEY_ID: ENC[AES256_GCM,data:qALPsk67remGb1+/Ihq0a2byarpHzg==,iv:6H4lnnFCuZH0dbijeWPC3jcShUZBo6ItdaBQ5+4P4+M=,tag:YlulANAJaSI/Fidxsq9Tbg==,type:str]
+    AWS_SECRET_ACCESS_KEY: ENC[AES256_GCM,data:U2s9Twza8XNDRu5HUo/GBwIMy8Zvt2yf84Y=,iv:ZUwfldYc+1KlX+1S9x783YOmHq3wX82xZO7PmPOqyi0=,tag:UoRWp59O+5gnzF7Wve782w==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBETi9sVWRGaUt1VkkvNFA4
+            TEtnSm1iZDdDS2QrM3grN3prVlBNc0Y5Ylc4CmU5Q0FGdEE2ZmNrNVRJLzZTWW1u
+            YVJIM1lpb0tuNWlNS2pIT1hLY3VSM2MKLS0tIGttTlNwLy82ajZkelNCYnIxdHVM
+            S0dKQ3lmSzR4cmozaTd2dGhlRWFPbDgKW6aYjPfseusQot2SvZtjHbAsaJSl2X2/
+            1DkFjCBJY7ul7PTNJsWtdpCLUJO5TQX8/lFDHqut1IWZS+bLDYpa5A==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:05Z"
+    mac: ENC[AES256_GCM,data:f52MEpc3dkMGFZyXacCoqtiNGEMqaropxEl8NR3j32Xenim+CCerPaUK6gYn6rxGO0tzceXoyd7wxcOkek3sHxtZmsPxp6XkyQgaJBIeWVqxyVX4YjK2eLhOnFRtw9a5MN2QYDdT4BvbFF6aKbu1gbcFCDjTRistOItyYr2um/Y=,iv:rv+EXoa4Q+gdrVgPpE4j8fTmjqs6VTAqYyG4ORSmgP8=,tag:WL+yIIuYN+9NTragTLKkzw==,type:str]
+    version: 3.13.3

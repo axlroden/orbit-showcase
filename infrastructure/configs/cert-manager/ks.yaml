@@ -1,0 +1,11 @@
+# ClusterIssuers and the Cloudflare DNS01 token.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: config-cert-manager
+  namespace: flux-system
+spec:
+  path: ./infrastructure/configs/cert-manager
+  dependsOn:
+    - name: infra-cert-manager
+  wait: true

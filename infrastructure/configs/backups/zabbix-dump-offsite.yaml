@@ -1,0 +1,264 @@
+# Off-site logical backup of zabbix-db, the monitoring engine's own database.
+# Worth keeping because the live DB holds config that is in no git: hand-created
+# operator users (JIT provisioning is off), the custom "NOC read-only (API)" role,
+# the NOC board API token (only a hash is stored, so a rebuilt DB cannot accept
+# the token held in SOPS: recovery means a new token and a SOPS edit), and the
+# manually managed host chr-lab-01.
+# History and trends are dumped as empty tables (schema only): re-pollable and the
+# part that grows without bound. A restore yields a working Zabbix without past
+# measurements.
+# Complements barman (zabbix-db.yaml): barman gives PITR; this is a portable
+# snapshot that needs no CNPG operator.
+# A separate job, not a database in pg-dump-offsite: zabbix-db is a different
+# cluster and namespace, and folding it in would copy its credential into a job
+# that holds production RADIUS credentials.
+# zabbix-db's `backup.example.com/offsite` annotation names this CronJob, so
+# renaming or deleting it turns backup-coverage-check red.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: zabbix-dump-offsite
+  namespace: zabbix
+spec:
+  schedule: "50 3 * * *" # after pg-dump-offsite (03:40), so the two never share the uplink
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 3600
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: zabbix-dump-offsite
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          # The zabbix namespace enforces pod-security `restricted`.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: dump
+              image: postgres:17.11-alpine@sha256:d4bb0a8c1b7bb2e29f976d099e7bfb9a5d8858cffe9e46b35cd302cd1f1f8168 # must be >= the CNPG server version (17.x)
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  ts="$(date -u +%Y%m%d)"
+
+                  # WAIT FOR THE DATABASE TO BE REACHABLE BEFORE THE FIRST QUERY.
+                  #
+                  # This is not defensive padding, it is the fix for a real
+                  # outage: this job failed every night from 2026-08-31 to
+                  # 2026-09-03 and the last good dump was 08-30. The cause was
+                  # the `default-deny-ingress` NetworkPolicy added to this
+                  # namespace on 2026-08-30T18:48 - between the last success and
+                  # the next run.
+                  #
+                  # The policy is NOT wrong: its first rule allows ingress from
+                  # `podSelector: {}`, every pod in this namespace, which is what
+                  # this job is. The problem is WHEN that becomes true. Policy
+                  # here is enforced by kube-router (firewall-only, no
+                  # --iptables-sync-period, so the default resync), which
+                  # allow-lists source pods by IP in an ipset. A pod's IP enters
+                  # that ipset a few seconds AFTER the pod starts, so a pod whose
+                  # very first action is a connection loses the race and is
+                  # refused. Measured from a busybox pod on another node: attempt
+                  # 1 refused, attempts 2+ fine, six seconds apart.
+                  #
+                  # A Job cannot retry its way out of this, which is why it went
+                  # from working to never working rather than to flaky: each
+                  # backoff attempt is a NEW pod with a NEW IP, so all three
+                  # attempts under backoffLimit lose the same race. Long-lived
+                  # pods (zabbix-server, zabbix-web, CNPG replication) are
+                  # unaffected, which is why nothing else looked broken.
+                  #
+                  # So retry INSIDE one pod, where the IP stays put and the ipset
+                  # catches up under us. Bounded, and it fails loudly rather than
+                  # hanging - activeDeadlineSeconds would eventually kill it, but
+                  # a job that dies on the deadline reads as "slow", not as "the
+                  # database was unreachable", and that distinction is the whole
+                  # point of having a message here.
+                  ready=0
+                  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                    if psql -Atc 'select 1' "$DB_URI" >/dev/null 2>&1; then
+                      ready=1
+                      [ "$attempt" -gt 1 ] && echo "database reachable after $attempt attempts"
+                      break
+                    fi
+                    echo "attempt $attempt: database not reachable yet, retrying in 6s"
+                    sleep 6
+                  done
+                  if [ "$ready" -ne 1 ]; then
+                    echo "FATAL: zabbix-db unreachable after 10 attempts over 60s" >&2
+                    exit 1
+                  fi
+
+                  # Dumped by the database's OWNER, from the secret CNPG
+                  # generates for the cluster. No superuser is introduced for
+                  # backups here either.
+                  #
+                  # Assert the connection reaches the intended database before
+                  # trusting the dump: a URI pointing somewhere else would still
+                  # produce a plausible-looking file, and the failure would be
+                  # discovered on the day it is restored.
+                  actual="$(psql -Atc 'select current_database()' "$DB_URI")"
+                  if [ "$actual" != "zabbix" ]; then
+                    echo "FATAL: connected to database '$actual', expected 'zabbix'" >&2
+                    exit 1
+                  fi
+
+                  # history*/trends* keep their schema and lose their data - see
+                  # the manifest header. The globs cover all eight tables
+                  # (history, _uint, _str, _log, _text, _bin, trends, _uint);
+                  # verified against the live 7.0 schema, not assumed.
+                  echo "pg_dump zabbix -> /work/zabbix-$ts.dump (configuration only)"
+                  pg_dump -Fc -f "/work/zabbix-$ts.dump" \
+                    --exclude-table-data='history*' \
+                    --exclude-table-data='trends*' \
+                    "$DB_URI"
+
+                  # A dump that will not restore is not a backup, so read it
+                  # back before shipping it. TWO checks, because they catch
+                  # different failures and the cheap one alone is decoration:
+                  #
+                  #  - `pg_restore -f /dev/null` decodes every data block to the
+                  #    END of the archive. This is the one that catches a short
+                  #    write. It is not a guess: writing this manifest produced a
+                  #    real truncated dump (a stream died at 2.4MB of 4.6MB), and
+                  #    `pg_restore -l` read its table of contents and reported
+                  #    1318 entries quite happily - the TOC lives at the FRONT of
+                  #    the file, so a listing proves nothing about the rest of it.
+                  #    Only the full read failed, with "could not read from input
+                  #    file: end of file". Both were checked against the good file
+                  #    too, so this is detection rather than superstition.
+                  #  - the entry count catches the opposite failure: an archive
+                  #    that is perfectly well-formed and nearly empty, which is
+                  #    what dumping the wrong database looks like.
+                  pg_restore -f /dev/null "/work/zabbix-$ts.dump" >/dev/null \
+                    || { echo "FATAL: archive does not read back to the end" >&2; exit 1; }
+                  entries="$(pg_restore -l "/work/zabbix-$ts.dump" | grep -vc '^;')"
+                  if [ "$entries" -lt 100 ]; then
+                    echo "FATAL: archive has only $entries entries - refusing to ship it" >&2
+                    exit 1
+                  fi
+                  echo "archive reads back complete: $entries entries"
+                  ls -lh /work/
+              env:
+                - name: DB_URI
+                  valueFrom: { secretKeyRef: { name: zabbix-db-app, key: uri } }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: upload
+              image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  # THE SAME SCRIPT IN EVERY OFF-SITE DUMP JOB, byte for byte:
+                  # the unpublished offsite-upload-copies check lists the jobs and keeps them
+                  # identical. They live in different namespaces, so one ConfigMap
+                  # cannot serve them; an edit here is made in all of them or the
+                  # suite fails.
+                  export RCLONE_CONFIG_B2_TYPE=s3
+                  export RCLONE_CONFIG_B2_PROVIDER=Other
+                  export RCLONE_CONFIG_B2_ACCESS_KEY_ID="$B2_KEY_ID"
+                  export RCLONE_CONFIG_B2_SECRET_ACCESS_KEY="$B2_APP_KEY"
+                  export RCLONE_CONFIG_B2_ENDPOINT="$B2_ENDPOINT"
+                  # Every rclone call in this script, not just the upload.
+                  # `rclone deletefile` is one PROCESS PER FILE, and each process
+                  # re-checked the bucket, so pruning N dumps cost N HeadBucket
+                  # calls: 17,073 in September, 44% of every transaction on the
+                  # account, which tripped `transaction_cap_exceeded` and stopped
+                  # ALL offsite backups from 09-12. The scoped B2 key cannot
+                  # create buckets anyway, so the check could never help.
+                  export RCLONE_S3_NO_CHECK_BUCKET=true
+                  # One crypt layer, one crypt root and one pg-dumps/ directory for
+                  # every job, so the unpublished offsite-restore.sh all-dumps restores them
+                  # all with no per-job knowledge.
+                  export RCLONE_CONFIG_DST_TYPE=crypt
+                  export RCLONE_CONFIG_DST_REMOTE="b2:$B2_BUCKET"
+                  RCLONE_CONFIG_DST_PASSWORD="$(rclone obscure "$B2_CRYPT_PASSPHRASE")"
+                  RCLONE_CONFIG_DST_PASSWORD2="$(rclone obscure "$B2_CRYPT_SALT")"
+                  export RCLONE_CONFIG_DST_PASSWORD RCLONE_CONFIG_DST_PASSWORD2
+
+                  echo "uploading encrypted dump(s) to b2:$B2_BUCKET/pg-dumps/"
+                  rclone copy /work "dst:pg-dumps" --include "*.dump" \
+                    --stats-one-line --stats 30s
+
+                  # Retention: keep the newest 7 dumps PER DATABASE, for the
+                  # databases THIS RUN WROTE (the prefix before -YYYYMMDD.dump;
+                  # crypt shows decrypted, date-sortable names). Several jobs write
+                  # into pg-dumps/, so a pruner that enumerated the listing would
+                  # delete other jobs' files by a rule they never agreed to, and a
+                  # global "newest 7" would keep a few days of the alphabetically
+                  # last database and delete every copy of the rest.
+                  ls /work/*.dump >/dev/null 2>&1 || { echo "no dumps in /work" >&2; exit 1; }
+                  echo "pruning to last 7 dumps per database"
+                  ls /work/*.dump | sed 's|.*/||; s/-[0-9]\{8\}\.dump$//' | sort -u \
+                    | while read -r db; do
+                    rclone lsf "dst:pg-dumps" | grep "^$db-[0-9]\{8\}\.dump$" \
+                      | sort -r | tail -n +8 | while read -r f; do
+                      echo "  delete $f"
+                      rclone deletefile "dst:pg-dumps/$f"
+                    done
+                  done
+                  echo "offsite upload: done"
+              env:
+                - name: B2_KEY_ID
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_KEY_ID } }
+                - name: B2_APP_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_APP_KEY } }
+                - name: B2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_ENDPOINT } }
+                - name: B2_BUCKET
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_BUCKET } }
+                - name: B2_CRYPT_PASSPHRASE
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_PASSPHRASE } }
+                - name: B2_CRYPT_SALT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_SALT } }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: work
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

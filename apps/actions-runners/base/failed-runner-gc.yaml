@@ -1,0 +1,342 @@
+# Deletes EphemeralRunners stuck in phase Failed: ARC 0.12.1 never retries or GCs them, and the
+# controller counts the Failed object toward `current`, so it never creates a replacement.
+# Age is judged by metadata.creationTimestamp (the CRD has no transition time); 180s is well past
+# the ~50s reconcile interval. Only a runner that can never run again is ever deleted: phase
+# Failed, a Failed runner pod, or a Pending runner pod whose work volume belongs to a pod that is
+# gone (the third pass, below).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: failed-runner-gc
+  namespace: nova
+---
+# The rights live in ONE ClusterRole and are granted per namespace by a
+# RoleBinding, so the SA still reaches only the runner namespaces listed below
+# (a RoleBinding to a ClusterRole grants it in that namespace alone). This used
+# to be 17 identical Role copies. The bindings are named -access because a
+# RoleBinding's roleRef cannot change: the old Role-bound ones are pruned.
+#
+# Every binding here and the CronJob's `for ns in` list change together, and
+# the unpublished failed-runner-gc check asserts the two sets are equal: a listed namespace with
+# no binding 403s and fails the job for every namespace after it, and a bound
+# namespace missing from the loop is silently never cleaned.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: failed-runner-gc
+rules:
+  - apiGroups: [actions.github.com]
+    resources: [ephemeralrunners]
+    verbs: [get, list, delete]
+  # Read-only, for the rejected-runner-pod and orphaned-claim passes in the CronJob.
+  - apiGroups: [""]
+    resources: [pods, persistentvolumeclaims]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-nova
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-orbit
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-nova-image
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-orbit-image
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-orbit-docker
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-meridian
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-meridian-docker
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-comet
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-beacon
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-almanac
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-almanac-image
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-beacon-image
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-comet-image
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-liftoff
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-liftoff-image
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-nova-gate
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: failed-runner-gc-access
+  namespace: actions-runners-meridian-nix
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failed-runner-gc }
+subjects: [{ kind: ServiceAccount, name: failed-runner-gc, namespace: nova }]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: failed-runner-gc
+  namespace: nova
+spec:
+  # Every 2 minutes: closes a minutes-wide CI-capacity hole.
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 60
+  jobTemplate:
+    spec:
+      # 21600 matches JobFailed's window in infrastructure/controllers/monitoring/vmalert.yaml, so a Job
+      # is never deleted out from under a firing alert.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 120
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: failed-runner-gc
+        spec:
+          serviceAccountName: failed-runner-gc
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: gc
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: MAX_AGE_SECONDS
+                  value: "180"
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  now="$(date -u +%s)"
+                  # Scratch in a private dir, not fixed /tmp names: the test runs this script on a
+                  # shared host, where concurrent runs overwrote each other's files.
+                  work="$(mktemp -d)"
+                  deleted=0
+                  examined=0
+
+                  # One namespace per runner pool, each with its own
+                  # RoleBinding (top of this file; the test keeps the two
+                  # lists equal). A namespace this SA is not bound in would
+                  # 403 on `get`, which `set -e` turns into a hard job failure
+                  # rather than a silent skip - so only bound namespaces
+                  # belong in this list.
+                  for ns in actions-runners-nova actions-runners-orbit actions-runners-nova-image actions-runners-orbit-image actions-runners-orbit-docker actions-runners-meridian actions-runners-meridian-docker actions-runners-meridian-nix actions-runners-comet actions-runners-beacon actions-runners-almanac actions-runners-almanac-image actions-runners-beacon-image actions-runners-comet-image actions-runners-liftoff actions-runners-liftoff-image actions-runners-nova-gate; do
+                    kubectl -n "$ns" get ephemeralrunners.actions.github.com -o json > "$work/runners.json"
+
+                    # No EphemeralRunners at all is a legitimate, common, healthy
+                    # state (an idle scale set has none) - unlike a drift check
+                    # against a fixed population, an empty answer here is not
+                    # itself suspicious. What must not happen silently is
+                    # treating a kubectl FAILURE as an empty list: `set -e`
+                    # above means the get already aborted the job non-zero if
+                    # the API did not answer or RBAC is wrong, so reaching this
+                    # line at all means the read succeeded.
+                    count="$(jq '.items | length' "$work/runners.json")"
+                    echo "failed-runner-gc: $count EphemeralRunner(s) visible in $ns"
+
+                    jq -r '.items[] | select(.status.phase == "Failed") | [.metadata.name, .metadata.creationTimestamp] | @tsv' \
+                      "$work/runners.json" > "$work/failed.tsv"
+
+                    while IFS="$(printf '\t')" read -r name created; do
+                      [ -n "$name" ] || continue
+                      examined=$((examined+1))
+                      created_epoch="$(date -u -D "%Y-%m-%dT%H:%M:%SZ" -d "$created" +%s)"
+                      age=$((now - created_epoch))
+                      if [ "$age" -ge "$MAX_AGE_SECONDS" ]; then
+                        echo "failed-runner-gc: deleting $name in $ns, phase Failed for ${age}s (>= ${MAX_AGE_SECONDS}s) - it is not Flux-managed and will not fight reconciliation"
+                        kubectl -n "$ns" delete ephemeralrunner "$name" --wait=false
+                        deleted=$((deleted+1))
+                      else
+                        echo "failed-runner-gc: leaving $name in $ns alone, phase Failed for only ${age}s (< ${MAX_AGE_SECONDS}s) - inside the normal reconcile window, not yet stuck"
+                      fi
+                    done < "$work/failed.tsv"
+                    # a runner POD the kubelet rejected at admission
+                    # (OutOfmemory/OutOfcpu) is phase Failed, but ARC leaves its
+                    # EphemeralRunner in a non-Failed phase and counts it as a
+                    # pending runner, so nothing replaces it (96 minutes stuck on
+                    # nova-repo-runners, 2026-10-18). The pass above never sees it
+                    # because it reads the EphemeralRunner phase. Read the pod of
+                    # the same name instead. Only a pod that is itself Failed and
+                    # older than the window counts; a live pod is never touched.
+                    kubectl -n "$ns" get pods -o json > "$work/pods.json"
+                    jq -r '.items[] | select(.status.phase == "Failed") | [.metadata.name, .metadata.creationTimestamp] | @tsv' \
+                      "$work/pods.json" > "$work/failedpods.tsv"
+
+                    while IFS="$(printf '\t')" read -r name created; do
+                      [ -n "$name" ] || continue
+                      # Only runner pods: the pod shares its EphemeralRunner's name.
+                      # ...and only one the first pass did not already take: a runner whose
+                      # EphemeralRunner AND pod are both Failed was deleted above, and
+                      # counting it again made the summary over-report.
+                      jq -e --arg n "$name" '.items[] | select(.metadata.name == $n and .status.phase != "Failed")' "$work/runners.json" > /dev/null || continue
+                      examined=$((examined+1))
+                      created_epoch="$(date -u -D "%Y-%m-%dT%H:%M:%SZ" -d "$created" +%s)"
+                      age=$((now - created_epoch))
+                      if [ "$age" -ge "$MAX_AGE_SECONDS" ]; then
+                        echo "failed-runner-gc: deleting $name in $ns, its runner pod has been Failed for ${age}s (>= ${MAX_AGE_SECONDS}s)"
+                        kubectl -n "$ns" delete ephemeralrunner "$name" --wait=false --ignore-not-found
+                        deleted=$((deleted+1))
+                      fi
+                    done < "$work/failedpods.tsv"
+
+                    # A runner pod Pending on a work volume it can never get.
+                    # A node shutdown killed nova-repo-runners' qqv66 pod;
+                    # ARC recreated the pod under the same name, and its
+                    # ephemeral work claim was still the dead pod's, being
+                    # deleted and held by that pod's errored job pod. The
+                    # scheduler said "is being deleted", then "was not created
+                    # for pod", for two hours. The EphemeralRunner stayed
+                    # Running, ARC counted it as current, and whenever exactly
+                    # one job was queued it absorbed the job: a needs: job
+                    # waited 14 minutes beside an idle pool (2026-11-03). Only
+                    # a claim that is being deleted or owned by another pod
+                    # counts. A pod Pending for capacity has a claim of its
+                    # own, or none yet, and is the queue working, never stuck.
+                    kubectl -n "$ns" get persistentvolumeclaims -o json > "$work/pvcs.json"
+                    jq -r --slurpfile pvcs "$work/pvcs.json" '
+                      .items[] | select(.status.phase == "Pending") | . as $p
+                      | $p.spec.volumes[]? | select(.ephemeral != null)
+                      | ($p.metadata.name + "-" + .name) as $claim
+                      | $pvcs[0].items[] | select(.metadata.name == $claim)
+                      | select(.metadata.deletionTimestamp != null
+                               or ([.metadata.ownerReferences[]?.uid] | index($p.metadata.uid) | not))
+                      | [$p.metadata.name, $p.metadata.creationTimestamp, $claim] | @tsv' \
+                      "$work/pods.json" > "$work/orphaned.tsv"
+
+                    while IFS="$(printf '\t')" read -r name created claim; do
+                      [ -n "$name" ] || continue
+                      # Runner pods only, and not one an earlier pass took.
+                      jq -e --arg n "$name" '.items[] | select(.metadata.name == $n and .status.phase != "Failed")' "$work/runners.json" > /dev/null || continue
+                      examined=$((examined+1))
+                      created_epoch="$(date -u -D "%Y-%m-%dT%H:%M:%SZ" -d "$created" +%s)"
+                      age=$((now - created_epoch))
+                      if [ "$age" -ge "$MAX_AGE_SECONDS" ]; then
+                        echo "failed-runner-gc: deleting $name in $ns, its runner pod has been Pending ${age}s on work claim $claim, which belongs to a pod that is gone"
+                        kubectl -n "$ns" delete ephemeralrunner "$name" --wait=false --ignore-not-found
+                        deleted=$((deleted+1))
+                      fi
+                    done < "$work/orphaned.tsv"
+                  done
+
+                  echo "failed-runner-gc: $examined Failed runner(s) examined, $deleted deleted"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

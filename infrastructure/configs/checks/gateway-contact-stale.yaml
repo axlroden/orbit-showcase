@@ -1,0 +1,552 @@
+# Alerts when an enrolled gateway has not contacted nova within WINDOW. Fails the
+# Job on a stale gateway; JobFailed in vmalert picks it up.
+# The contact signal is the RECEIVER's view (nova-api access log in Loki), because
+# box-originated signals go quiet together when the box cannot reach nova. The
+# INVENTORY comes from nova (nova_gateway_enrolled), so a dark gateway cannot age
+# out of the set that judges it. Never take contact from nova's last_seen_at: it
+# is a bulk stamp over the enabled set, and for polled kinds it records nova's own
+# poll, which stays green during exactly the blackout this check catches.
+# Only gateways that push to nova are covered; a MikroTik blackout is invisible.
+# Anything in nova_gateway_lab is excluded from WireGuardPeerStale, so nothing
+# else watches those boxes for contact loss. Ask nova who is in it, do not
+# record membership here.
+# MIN_CONTACTS (below) keeps one-off probes in the log out of the log-derived part
+# of the inventory.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gateway-contact-check
+  namespace: monitoring
+spec:
+  # Do not re-suspend or widen an exclusion to turn this green: an exclusion that
+  # empties the subject set makes the job a pass that cannot fail. A renamed gateway
+  # leaves its old name as a ghost subject until it drops under MIN_CONTACTS in
+  # INVENTORY_WINDOW (it leaves ~1 min later than 60 x 60s suggests; the cadence
+  # gives 61 pushes/hour). Do not add a name exclusion; wait one window and
+  # hand-run before trusting the check after a rename.
+  suspend: false
+  # Offset off the hour; with WINDOW=15m worst-case detection is ~20m.
+  schedule: "3-58/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      # TTL as well as the history limit: history is only trimmed when a NEW failed job
+      # is created, so the last failures of a fixed outage would linger. 21600 matches
+      # JobFailed's 6h window in vmalert.yaml; shorter would delete evidence under a
+      # firing alert.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 120
+      # One attempt; a retry cannot change the answer and delays the alert.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: gateway-contact-check
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: LOKI
+                  value: http://loki.monitoring.svc:3100
+                # Must match the /tmp mount below (ORB-GWC-11 asserts it); suites point it at a
+                # private dir per run.
+                - name: SCRATCH
+                  value: /tmp
+                # 60s push cadence: 15m is fifteen consecutive misses.
+                - name: WINDOW
+                  value: 15m
+                # How far back to look for gateways that exist.
+                - name: INVENTORY_WINDOW
+                  value: 24h
+                # Contacts within INVENTORY_WINDOW before a name counts as a gateway, not a
+                # probe (a real one logs ~1440/24h).
+                - name: MIN_CONTACTS
+                  value: "60"
+                # Declared floor on non-lab subjects, not inferred from what survives the
+                # exclusion, so a shrinking fleet cannot pass silently. Raise it when the fleet
+                # grows; lowering it is accepting less coverage and should show in a diff.
+                - name: MIN_PROD_SUBJECTS
+                  value: "1"
+                # nova is the registry; only it can tell a retired gateway from a lost one.
+                - name: NOVA
+                  value: http://nova-api.nova.svc
+                # nova's GET /metrics needs the service token (mktxp-secret/nova-token, the same
+                # value as nova's NOVA_METRICS_TOKEN). 401 = the copies drifted; 503 = nova has no
+                # token set.
+                - name: NOVA_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: mktxp-secret, key: nova-token }
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  fail() { echo "FATAL: $1" >&2; exit 1; }
+
+                  # THE FLOOR UNDER THE INFERRED INVENTORY.
+                  #
+                  # Everything below infers the gateway list from the access
+                  # log over a TRAILING INVENTORY_WINDOW, which is
+                  # self-maintaining in the wrong direction: a gateway that
+                  # stops talking stops being a gateway, so the check's own
+                  # subject decays away while the fault it watches for is still
+                  # happening. The names here cannot decay. They are a FLOOR
+                  # and not a ceiling: the inferred inventory is still used and
+                  # still picks up a gateway adopted an hour ago that nobody
+                  # has declared, but a declared name leaves the subject set
+                  # only when a human edits this file. That asymmetry is the
+                  # point - a decommission is a decision, and decay is not.
+                  #
+                  # It used to be a list written in this file. That worked and
+                  # was honest about being interim, but it could only ever be
+                  # as current as the last person to edit it: a gateway adopted
+                  # this morning was not covered until someone remembered, and
+                  # a box retired last month failed the check until someone
+                  # remembered. nova already holds that fact, and holds it at
+                  # the moment the decision is made.
+                  #
+                  # kind=meridian MATTERS AS MUCH AS enrolled. nova's registry
+                  # also holds mikrotik, unifi, ruckus and observer gateways,
+                  # and they do not POST to /api/v1/gateways/<nas>/stats at all
+                  # - measured over 24h, chr-lab-01 (MikroTik) never calls that
+                  # path while the two meridian boxes call it 1271 times each.
+                  # Requiring every enrolled gateway would therefore report
+                  # every non-meridian one as permanently dark: the same
+                  # fails-forever-against-a-host-that-will-never-answer defect
+                  # this change removes, re-entered from the registry side.
+                  # That a MikroTik blackout stays invisible here is a real gap
+                  # and is recorded under WHAT IT DOES NOT COVER above. It is
+                  # NOT closed by widening this filter, and it is not closed by
+                  # nova's last_seen_at either: for a MikroTik that column is
+                  # written by nova's own successful poll, so it is green
+                  # precisely when the box is unreachable. Closing it honestly
+                  # needs a box-originated signal a MikroTik actually sends.
+                  #
+                  # -f, AND NOT ONLY THE HEADER. Without it curl exits 0 on a
+                  # 401 and hands the error BODY on as the inventory, which
+                  # contains no nova_gateway_inventory_size - so an auth
+                  # failure was about to be reported as "this build predates
+                  # the gateway inventory, or the metric was renamed". That is
+                  # this repo's own absent-versus-value defect wearing a
+                  # diagnosis: the message names the wrong cause and sends
+                  # whoever reads it to nova's code instead of to the token.
+                  # -f turns the HTTP status into an exit code so the failure
+                  # is classified where it happens.
+                  metrics=$(printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
+                    | curl -sS -f --max-time 30 --config - "$NOVA/metrics") \
+                    || fail "nova metrics request failed - the gateway inventory is unreadable, and an unreadable inventory is not a pass. curl exit 22 is an HTTP error, and the two worth naming are 401 - the NOVA_TOKEN this job carries has drifted apart from the NOVA_METRICS_TOKEN nova holds, two copies of one value - and 503, nova carrying no token at all"
+
+                  # nova publishes the inventory SIZE unconditionally, at zero
+                  # too. That is the only thing that separates "nova says there
+                  # are no gateways" from "nova is not answering properly": a
+                  # count of the per-gateway series cannot, because an empty
+                  # count returns no lines and reads exactly like an outage.
+                  size=$(echo "$metrics" | sed -n 's/^nova_gateway_inventory_size \([0-9][0-9]*\)$/\1/p' | head -1)
+                  [ -n "$size" ] || fail "nova answered but published no nova_gateway_inventory_size - this build predates the gateway inventory, or the metric was renamed. The fleet cannot be enumerated, and an inventory that cannot be read is not a pass"
+
+                  required=$(echo "$metrics" \
+                             | grep '^nova_gateway_enrolled{' \
+                             | grep 'kind="meridian"' \
+                             | sed -n 's/.*[{,]nas="\([^"]*\)".*/\1/p' \
+                             | sort -u | tr '\n' ' ')
+                  [ -n "$required" ] || fail "nova publishes an inventory of $size enrolled gateway(s), none of them kind=meridian - either the meridian fleet has been retired wholesale or the kind label is gone, and neither is a pass"
+
+                  # The names arrive as Prometheus label values, so they are
+                  # nova's data and not this file's. A name that cannot appear
+                  # in an access-log path would be uncontactable for ever and
+                  # would fire for ever, so it is rejected as a registry fault
+                  # rather than reported as a dark gateway - that would send
+                  # someone to a box that does not exist.
+                  #
+                  # Written with awk and not with a `case` inside `$(...)`:
+                  # that form parses under bash and is a SYNTAX ERROR under a
+                  # POSIX /bin/sh, which is what the container runs. It is also
+                  # the same charset expression used on the log-derived names
+                  # below, so both sides of the union are judged by one rule.
+                  bad=$(echo "$required" | tr ' ' '\n' \
+                        | awk 'NF && $0 !~ /^[A-Za-z0-9._-]+$/ { printf "%s ", $0 }')
+                  [ -z "$bad" ] || fail "nova enrolls a gateway whose nas label cannot be a gateway name: $bad"
+
+                  # LAB GATEWAY EXCLUSION. nova publishes nova_gateway_lab for
+                  # every gateway on a hotel with the lab flag set. Lab gateways
+                  # are informational: their contact status is still reported,
+                  # but they never contribute to the FAIL verdict. This prevents
+                  # a lab box (which may be intentionally offline) from driving
+                  # a false-red CronJob. Keyed on the flag, not on a name, so
+                  # the next lab box does not re-open this.
+                  lab_nas=$(echo "$metrics" \
+                            | grep '^nova_gateway_lab{' \
+                            | sed -n 's/.*[{,]nas="\([^"]*\)".*/\1/p' \
+                            | sort -u)
+
+                  # Every Loki call goes through here so a non-200, a
+                  # non-"success" status or unparseable JSON is FATAL rather
+                  # than an empty result. Empty and broken look identical
+                  # downstream and empty is the reassuring reading - the exact
+                  # failure this check exists to remove, so it must not have it.
+                  loki() { # loki <path> <query> [extra args...]
+                    path=$1; q=$2; shift 2
+                    out=$(curl -sS --max-time 30 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                      || fail "Loki request to $path failed"
+                    echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
+                      || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"
+                    echo "$out"
+                  }
+
+                  scalar() { jq -r '.data.result[0].value[1] // "0"'; }
+
+                  # CONTROL, and the reason this check cannot cry wolf. If
+                  # nova-api is down, redeployed, or has simply stopped logging,
+                  # then EVERY gateway looks silent and this job would report a
+                  # total fleet blackout that is not happening. Establish first
+                  # that the instrument is live; if it is not, say THAT instead.
+                  # It is equally the guard against the opposite error: without
+                  # it, "no gateway lines" would also be the answer when the log
+                  # pipeline broke, and that reads as a fleet outage.
+                  seen=$(loki /loki/api/v1/query \
+                           "sum(count_over_time({job=\"nova/nova-api\"} [$WINDOW]))" | scalar)
+                  awk -v n="$seen" 'BEGIN { exit !(n + 0 > 0) }' \
+                    || fail "nova-api logged nothing at all in the last $WINDOW - gateway contact cannot be observed from here. This is an outage of the INSTRUMENT, not evidence about the gateways; do not read it as a quiet fleet"
+
+                  # A FLOOR OF ZERO IS NOT A FLOOR. Found by sweeping the class
+                  # after MIN_NAMES and MIN_NAMES_RATIO in the dnsfilter list
+                  # builder (then in unbound, since removed), not by anything
+                  # failing here.
+                  # At 0, `inv_n -lt 0` is false for every gateway there has
+                  # ever been, so ENROLLED AND DECAYING can never be reported -
+                  # a gateway on its way out of the inferred inventory stops
+                  # being announced while this check still reports OK. And the
+                  # awk floor above widens rather than narrows: every hostname
+                  # in the access log, probes included, becomes a "gateway".
+                  # Neither shows up as an error; both look like a quiet fleet.
+                  #
+                  # THE QUESTION IS NOT "IS IT VALIDATED" - it was not validated
+                  # at all - IT IS "IS THERE AN ACCEPTED VALUE FOR WHICH THIS
+                  # COVERS NOTHING". Here that value is 0, which is also what a
+                  # commented-out or emptied declaration reads as.
+                  case "${MIN_CONTACTS:-}" in
+                    ''|*[!0-9]*)
+                      fail "MIN_CONTACTS='${MIN_CONTACTS:-}' is not a positive integer - refusing rather than reading it as a floor of nothing" ;;
+                  esac
+                  [ "$MIN_CONTACTS" -ge 1 ] \
+                    || fail "MIN_CONTACTS=$MIN_CONTACTS is not a floor: at zero every host in the access log counts as a gateway and the decay warning can never fire"
+
+                  # Same rule, same reason, for the declared subject floor: the
+                  # value that makes it cover nothing is 0, and 0 is also what a
+                  # deleted or emptied declaration reads as. A floor of zero
+                  # would restore the exact defect this replaces - a check that
+                  # accepts having no subjects left.
+                  case "${MIN_PROD_SUBJECTS:-}" in
+                    ''|*[!0-9]*)
+                      fail "MIN_PROD_SUBJECTS='${MIN_PROD_SUBJECTS:-}' is not a positive integer - refusing rather than reading it as a subject floor of nothing" ;;
+                  esac
+                  [ "$MIN_PROD_SUBJECTS" -ge 1 ] \
+                    || fail "MIN_PROD_SUBJECTS=$MIN_PROD_SUBJECTS is not a floor: at zero this check accepts having no production gateway to watch, which is the vacuous pass the floor exists to prevent"
+
+                  # ARRIVAL and CONTACT are deliberately different questions.
+                  # An arrival includes a refused request so it keeps the
+                  # gateway in the observed inventory; a contact is only a
+                  # successful 2xx stats push. Otherwise a box whose token
+                  # has gone bad can POST every minute, receive 401 every
+                  # time, and be reported as healthy. nova's access line
+                  # carries `status` as a JSON field (nova ticket), so parse
+                  # it before accepting the line as a contact.
+                  #
+                  # ANCHORED ON `/stats`, AND THAT IS THE WHOLE SUBJECT
+                  # DEFINITION. These two queries do not just count
+                  # traffic - they DEFINE who this check watches, because the
+                  # inferred inventory is built from the first one. So the
+                  # route they match has to be the route that MEANS contact,
+                  # and `/api/v1/gateways/` is not that route: it is a path
+                  # prefix shared by two different identifier spaces. nova
+                  # serves the box's stats push at
+                  # `/api/v1/gateways/{nas}/stats`, keyed by NAS NAME, and its
+                  # admin and config-version routes at
+                  # `/api/v1/gateways/{id}/...`, keyed by the numeric PRIMARY
+                  # KEY. A prefix-anchored regexp cannot tell a name from a
+                  # row id, so a database id becomes a "gateway".
+                  #
+                  # MEASURED, not reasoned about. Against production Loki on
+                  # 2026-09-05 23:1xZ the prefix-anchored inventory returned
+                  # nine subjects over 24h - the three real ones (1442, 928,
+                  # 517) plus `5`, `4`, `67076`, `4259`, `149` and one
+                  # EMPTY-NAMED series at 38. The numerics are nova row ids
+                  # being exercised by the MikroTik deploy work (ticket/315/
+                  # 374): `/api/v1/gateways/5/config-versions/13/deploy`,
+                  # `/5/jobs`, `/5/config`. The same query anchored on
+                  # `/stats` returns the three real gateways and nothing else
+                  # (1438, 928, 512), all far above the 60 floor.
+                  #
+                  # WHY THIS IS NOT A DENY-LIST, and it deliberately is not.
+                  # The only thing keeping `5` out of the subject set today is
+                  # the MIN_CONTACTS floor, which it was at 49/60 against with
+                  # 28 of those in six hours - an accident of how quiet those
+                  # routes happen to be, not a rule about what a gateway is.
+                  # Excluding numeric names instead would be the same
+                  # launder-a-name defect WHAT MUST NOT HAPPEN is written
+                  # against, and a gateway legitimately named `4259` is not
+                  # impossible. Anchoring makes ARRIVAL and CONTACT the same
+                  # identifier space BY CONSTRUCTION, so an admin call to
+                  # `/api/v1/gateways/5/config` stops being evidence about
+                  # anything rather than being evidence this file then argues
+                  # away.
+                  #
+                  # `| nas != ""` IS NOT BELT-AND-BRACES, it is the half of
+                  # this that anchoring alone makes WORSE. Loki's `| regexp`
+                  # KEEPS a line it does not match and simply extracts no
+                  # label, so every non-matching line lands in one `sum by
+                  # (nas)` series with the label absent - and `jq` renders an
+                  # absent label as the four characters `null`, which sails
+                  # through the charset guard below as a perfectly well-formed
+                  # gateway name. That series is real and already in the log
+                  # at 38/24h today (it is every `/api/v1/gateways/5` and
+                  # `/api/v1/gateways/unclaimed` with no second path segment).
+                  # It is the `None` ticket first reported as nova formatting
+                  # a Python None into a URL: nova is doing no such thing -
+                  # there is no `None` in any path over 24h - the name is an
+                  # artefact of this pipeline. Narrowing the regexp WITHOUT
+                  # this filter would sweep every admin line into that one
+                  # bucket and put it over the floor, trading five rare fake
+                  # gateways for one busy one. The label filter drops it in
+                  # Loki; the `// ""` below is what makes any that survives
+                  # arrive as an empty name the malformed-name guard REPORTS,
+                  # rather than as the plausible-looking string `null`.
+                  #
+                  # The line filter is redundant with the regexp on purpose:
+                  # it is what keeps Loki from running the regexp over every
+                  # admin line, and if the two are ever edited out of step the
+                  # result is zero rows, which this job already treats as
+                  # fatal. The failure direction is loud.
+                  arrivals() { # arrivals <window> -> "nas<TAB>count" lines
+                    loki /loki/api/v1/query \
+                      "sum by (nas) (count_over_time({job=\"nova/nova-api\"} |= \"/api/v1/gateways/\" |= \"/stats\" | regexp \"/api/v1/gateways/(?P<nas>[^/]+)/stats\" | nas != \"\" [$1]))" \
+                      | jq -r '.data.result[]? | "\(.metric.nas // "")\t\(.value[1])"'
+                  }
+
+                  contacts() { # contacts <window> -> successful 2xx "nas<TAB>count" lines
+                    loki /loki/api/v1/query \
+                      "sum by (nas) (count_over_time({job=\"nova/nova-api\"} |= \"/api/v1/gateways/\" |= \"/stats\" | json | status=~\"2..\" | regexp \"/api/v1/gateways/(?P<nas>[^/]+)/stats\" | nas != \"\" [$1]))" \
+                      | jq -r '.data.result[]? | "\(.metric.nas // "")\t\(.value[1])"'
+                  }
+
+                  count_for() { awk -F'\t' -v h="$2" '$1 == h { print $2; found = 1 } END { if (!found) print 0 }' "$1"; }
+
+                  arrivals "$INVENTORY_WINDOW" > "$SCRATCH/inventory"
+                  contacts "$WINDOW"           > "$SCRATCH/recent"
+
+                  # The NAS comes out of a URL path, so it is attacker-shaped
+                  # input: a percent-encoded tab or newline would decode into
+                  # the field separator and split one row into two. Names are
+                  # matched against a safe charset and anything else is
+                  # reported, never silently dropped.
+                  #
+                  # QUOTED, because the empty name is now a value this can
+                  # actually receive and it is the one value the unquoted form
+                  # cannot report. A row whose nas is empty - a Loki series
+                  # that reached here with the label absent, see `| nas != ""`
+                  # above - printed a bare space, so `odd` was non-empty, the
+                  # warning fired, and it named nothing. A warning that says a
+                  # name is malformed without showing the name sends whoever
+                  # reads it looking for a gateway rather than for this
+                  # pipeline.
+                  odd=$(awk -F'\t' '$1 !~ /^[A-Za-z0-9._-]+$/ { printf "'\''%s'\'' ", $1 }' "$SCRATCH/inventory")
+                  [ -z "$odd" ] || echo "WARNING: ignoring malformed gateway name(s) in the access log: $odd" >&2
+
+                  gateways=$(awk -F'\t' -v m="$MIN_CONTACTS" \
+                    '$1 ~ /^[A-Za-z0-9._-]+$/ && $2 + 0 >= m { print $1 }' "$SCRATCH/inventory" | sort)
+
+                  # No gateways found is NOT a pass. The control above proves
+                  # nova-api is logging, so an empty inventory means the path
+                  # shape changed, the label was renamed, or retention ate the
+                  # window - all of which make "0 problems" read like a healthy
+                  # fleet.
+                  [ -n "$gateways" ] || fail "no gateway has contacted nova more than $MIN_CONTACTS times in $INVENTORY_WINDOW, yet nova-api is logging - the query no longer matches the access log, and an empty answer is not a pass"
+
+                  # No silent caps: whatever the threshold excluded is printed,
+                  # so a real gateway that fell below it is visible here rather
+                  # than quietly uncovered.
+                  # A declared gateway is never "dropped": it is a subject
+                  # whether or not it cleared the floor, so listing it here
+                  # would state the opposite of what the run then does.
+                  dropped=$(awk -F'\t' -v m="$MIN_CONTACTS" -v req=" $required " \
+                    '$1 ~ /^[A-Za-z0-9._-]+$/ && $2 + 0 < m && index(req, " " $1 " ") == 0 { printf "%s(%s) ", $1, $2 }' "$SCRATCH/inventory")
+                  [ -z "$dropped" ] || echo "below the $MIN_CONTACTS-contact floor in $INVENTORY_WINDOW, not treated as gateways: $dropped"
+
+                  echo "gateways contacting nova in $INVENTORY_WINDOW: $(echo "$gateways" | tr '\n' ' ')"
+                  echo "meridian gateways enrolled in nova (of $size enrolled of all kinds): $required"
+
+                  # THE SUBJECT SET IS THE UNION of the two. A name in both
+                  # appears once.
+                  subjects=$(printf '%s\n%s\n' "$gateways" "$(echo "$required" | tr ' ' '\n')" \
+                             | awk 'NF' | sort -u)
+
+                  # LAB GATEWAY EXCLUSION. Lab-flagged gateways are still
+                  # checked and reported, but they never contribute to the FAIL
+                  # verdict. This prevents a lab box (which may be intentionally
+                  # offline) from driving a false-red CronJob. The intersection
+                  # of required and lab_nas is the set that matters: a lab
+                  # gateway not in the required set is already excluded by the
+                  # kind=meridian filter, and a non-lab gateway in required is
+                  # checked as before.
+                  lab_required=""
+                  if [ -n "$lab_nas" ]; then
+                    lab_required=$(printf '%s\n' $required $lab_nas | sort | uniq -d)
+                  fi
+
+                  # THE EXCLUSION MUST NOT EAT THE WHOLE SUBJECT SET. If every
+                  # gateway nova enrols as kind=meridian is lab-flagged, the
+                  # exclusion above leaves nothing that can raise a problem, and
+                  # this job returns 0 whether the fleet is healthy or gone -
+                  # the same silent-pass-from-an-absence this check exists to
+                  # remove, re-entered through the flag instead of through the
+                  # log. So it is FATAL, on the same rule as an empty required
+                  # set above: a check with no subject is not a pass.
+                  #
+                  # Not theoretical. Measured against production nova on
+                  # 2026-09-02: both meridian gateways (zz-lab-meridian AND
+                  # vm900-meridian-fallback) sit on the `zz-lab` hotel, which
+                  # migration 0085 flipped to lab = true, so nova_gateway_lab
+                  # covers the entire meridian fleet. Without this guard the
+                  # lab exclusion turns both this job and meridian-fleet-stuck
+                  # permanently, vacuously green.
+                  prod_required=""
+                  for gw in $required; do
+                    echo "$lab_required" | grep -qxF "$gw" || prod_required="$prod_required $gw"
+                  done
+                  [ -n "$prod_required" ] || fail "every kind=meridian gateway nova enrols is lab-flagged ($(echo $lab_required | tr '\n' ' ')), so this check has no production gateway left to watch. Reporting OK from that would be a pass that cannot fail. Either a production meridian box is missing from nova's registry - check which hotel it is filed under - or the fleet really is entirely lab, in which case suspend this CronJob deliberately rather than leave it green for ever"
+
+                  # ...AND EMPTY IS TOO LATE TO NOTICE IT. The guard above is
+                  # the cliff edge; this is the fence. Between "three real
+                  # subjects" and "none" there is a slope the old code walked
+                  # down in silence, because every count above zero read the
+                  # same to it: the job kept printing OK while the sample it
+                  # drew that OK from shrank underneath it. Coverage that
+                  # decays quietly is the same defect as an absence that reads
+                  # as health, one decommission at a time instead of all at
+                  # once.
+                  #
+                  # A SHORTFALL IS A CONFIGURATION ERROR, and it is deliberately
+                  # not reported as a gateway fault. Nothing is wrong with the
+                  # boxes that remain - what is wrong is that this check no
+                  # longer watches what it was declared to watch, and the person
+                  # who reads the failure has to go to nova's registry or to
+                  # MIN_PROD_SUBJECTS, not to a box. So the message names both
+                  # halves of the arithmetic and every name the exclusion took.
+                  prod_count=$(echo $prod_required | wc -w | tr -d ' ')
+                  if [ "$prod_count" -lt "$MIN_PROD_SUBJECTS" ]; then
+                    fail "CONFIGURATION: this check is declared to watch at least $MIN_PROD_SUBJECTS non-lab kind=meridian gateway(s) and only $prod_count survived ($(echo $prod_required)). nova enrols $(echo $required | wc -w | tr -d ' ') as kind=meridian and the lab exclusion took $(echo $lab_required | tr '\n' ' '). A verdict drawn from fewer subjects than declared is not the verdict this job promises: either a gateway has left nova's registry or been moved onto a lab hotel - check which hotel it is filed under - or the fleet really is this small, in which case lower MIN_PROD_SUBJECTS deliberately so the loss of coverage is in a diff rather than in a silence"
+                  fi
+
+                  # Say the surviving count on EVERY run, green ones included.
+                  # The shortfall above is only reachable by someone reading a
+                  # red job; this line is what puts the number in front of
+                  # whoever is reading a green one, which is the only way the
+                  # thinness gets noticed before it becomes a failure.
+                  echo "non-lab meridian subjects: $prod_count of $(echo $required | wc -w | tr -d ' ') enrolled (declared floor $MIN_PROD_SUBJECTS):$prod_required"
+
+                  # Say where each declared gateway stands in the INFERRED
+                  # inventory, before the per-gateway verdicts, because this is
+                  # the line that explains them. Neither message is itself the
+                  # failure - the STALE line below is - but both describe a
+                  # gateway the old inventory was in the act of forgetting.
+                  #
+                  # Presence is asked of the inventory directly rather than by
+                  # testing a count against zero: absent and present-with-zero
+                  # are different states, and the two messages below say
+                  # different things to whoever is paged.
+                  for gw in $required; do
+                    inv_n=$(count_for "$SCRATCH/inventory" "$gw")
+                    if awk -F'\t' -v h="$gw" '$1 == h { f = 1 } END { exit !f }' "$SCRATCH/inventory"; then
+                      if [ "$(printf '%.0f' "$inv_n")" -lt "$MIN_CONTACTS" ]; then
+                        echo "ENROLLED AND DECAYING: $gw has only $inv_n contact(s) in $INVENTORY_WINDOW, below the $MIN_CONTACTS floor. It is on its way out of the inferred inventory and would shortly have stopped being checked at all" >&2
+                      fi
+                    else
+                      echo "ENROLLED BUT ABSENT: $gw is enrolled in nova as kind=meridian but does not appear in the access log at all over $INVENTORY_WINDOW. Either it has been dark for longer than that - in which case the inferred inventory had already forgotten it and this run would have reported OK - or it has never contacted nova since it was enrolled, which for a freshly adopted box means the adoption did not finish" >&2
+                    fi
+                  done
+
+                  problems=0
+                  for gw in $subjects; do
+                    n=$(count_for "$SCRATCH/recent" "$gw")
+                    is_lab=0
+                    echo "$lab_required" | grep -qxF "$gw" && is_lab=1
+                    if [ "$(printf '%.0f' "$n")" -eq 0 ]; then
+                      if [ "$is_lab" -eq 1 ]; then
+                        # THE LAB EXCLUSION HAS TO TELL TWO SILENCES APART.
+                        #
+                        # It was written for a box that is INTENTIONALLY off - a
+                        # rig somebody powers down over a weekend must not page
+                        # anyone - and it discharged that by excusing every
+                        # silence from a lab-flagged gateway. That is broader
+                        # than the reason for it, and the extra width is not
+                        # free: it is exactly the width that let
+                        # vm900-meridian-fallback sit dark from 2026-09-02
+                        # 13:24Z to 09-03 19:42Z, 30h18m, while this job printed
+                        # a true STALE line every five minutes that no exit code
+                        # carried and therefore nobody read.
+                        # The mechanism underneath was real - wg-watchdog
+                        # deferring to a wgportal-up an aborted
+                        # switch-to-configuration had left stopped, fixed in
+                        # ticket - and the check saw it the whole time.
+                        #
+                        # THE DISCRIMINATOR IS THE BASELINE THIS JOB ALREADY
+                        # HOLDS, so it costs no extra query. A box that is
+                        # intentionally parked is quiet across INVENTORY_WINDOW
+                        # too; it never cleared the MIN_CONTACTS floor and is
+                        # often not in the inferred inventory at all. A box that
+                        # has genuinely STOPPED has a full day of contacts
+                        # behind it and none now. vm900 logged continuously for
+                        # the 48h before it went dark - the two states are not
+                        # ambiguous, they were merely never distinguished.
+                        #
+                        # Deliberately narrow. Only SILENCE-AFTER-CONTACT is
+                        # reclaimed; a lab box that has been quiet all along
+                        # stays excused below, which is the case the exclusion
+                        # was actually built for and it keeps working.
+                        inv_n=$(count_for "$SCRATCH/inventory" "$gw")
+                        if [ "$(printf '%.0f' "$inv_n")" -ge "$MIN_CONTACTS" ]; then
+                          echo "STALE (lab, WAS REPORTING): $gw is lab-flagged but it is not intentionally off - it contacted nova $inv_n time(s) in the last $INVENTORY_WINDOW and has now gone silent for $WINDOW. A lab box that stops is still a box that stopped, and the lab flag excuses a box that was never talking, not one that quit. Counted as a failure" >&2
+                          problems=$((problems + 1))
+                        else
+                          echo "STALE (lab): $gw has not contacted nova once in the last $WINDOW, and only $inv_n time(s) in $INVENTORY_WINDOW - quiet throughout, so this reads as a rig that is deliberately parked (lab-flagged, not counted as a failure)" >&2
+                        fi
+                      else
+                        echo "STALE: $gw has not contacted nova once in the last $WINDOW. nova-api is logging other traffic, so the gateway is not reaching it - tunnel down, agent stopped, or the box is off. Cluster-originated probes (SNMP, blackbox) can still be green while this is true" >&2
+                        problems=$((problems + 1))
+                      fi
+                    else
+                      echo "  $gw: in contact (${n} request(s) in the last $WINDOW)"
+                    fi
+                  done
+
+                  if [ "$problems" -gt 0 ]; then
+                    echo "FAIL: $problems of $(echo "$subjects" | wc -w | tr -d ' ') gateway(s) have stopped contacting nova" >&2
+                    exit 1
+                  fi
+                  echo "OK: every gateway has contacted nova within the last $WINDOW ($(echo "$subjects" | wc -w | tr -d ' ') subject(s), including every gateway nova enrolls)"
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              # readOnlyRootFilesystem: the script writes fixtures to /tmp (ORB-GWC-11 checks
+              # this against the manifest).
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

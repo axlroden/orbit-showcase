@@ -1,0 +1,43 @@
+# wg-hub-admin-guard (infrastructure/controllers/wg-portal/hub-admin-guard.yaml)
+# lists its pollers' pods by label in these namespaces. The Roles live here, not
+# beside the guard: infra-wg-portal applies with infra-controllers, before
+# config-databases declares nova and zabbix and before this Kustomization declares
+# orb-collector, so there they fail on a fresh cluster and nothing after
+# infra-controllers ever applies. Until this Kustomization applies, the
+# guard cannot read its pollers and fails closed. A poller added to the guard's
+# POLLERS gets its Role and RoleBinding here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wg-hub-admin-guard
+  namespace: zabbix
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wg-hub-admin-guard
+  namespace: zabbix
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wg-hub-admin-guard }
+subjects: [{ kind: ServiceAccount, name: wg-hub-admin-guard, namespace: wg-portal }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wg-hub-admin-guard
+  namespace: nova
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wg-hub-admin-guard
+  namespace: nova
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wg-hub-admin-guard }
+subjects: [{ kind: ServiceAccount, name: wg-hub-admin-guard, namespace: wg-portal }]

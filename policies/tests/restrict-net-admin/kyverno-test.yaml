@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: restrict-net-admin}
+policies: [../../host-access/restrict-net-admin.yaml]
+resources: [resources.yaml]
+results:
+- policy: restrict-net-admin
+  resources: [good]
+  kind: Pod
+  result: pass
+- policy: restrict-net-admin
+  resources: [good-other-cap]
+  kind: Pod
+  result: pass
+- policy: restrict-net-admin
+  resources: [bad-pod]
+  kind: Pod
+  result: fail
+- policy: restrict-net-admin
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail
+- policy: restrict-net-admin
+  resources: [exempt-wg-portal]
+  kind: Pod
+  result: skip
+- policy: restrict-net-admin
+  resources: [bad-in-unlisted-namespace]
+  kind: Pod
+  result: fail
+exceptions: [../../exceptions/wg-portal.yaml]

@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: grafana-oauth
+    namespace: monitoring
+type: Opaque
+stringData:
+    GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ENC[AES256_GCM,data:xdoDGKQhpoRtZ2ZR+D82o/Jl05+rJueMeYsyZGnbQP8M79ZP,iv:xnqstMyYDvWIA9XbezF4EXYuMMSWHQRblyVs98l5Pw0=,tag:I6LMrGigUb3SN9+Q4SdQcg==,type:str]
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ENC[AES256_GCM,data:E454TwZ5JR17ctpWm+g75GEpgFs336FJ5OjBaQ6HNQmhCZjb5ZzAkw==,iv:c09dxJBQaFu04iC8d3X1ME/4iaqwn9HREZ5ZyvaNe3g=,tag:GvYA+OSED0AbUbWVVZVszA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxQ2NtWXoxRmNSR2F0RjNT
+            eEZwUkVZOWtWb3pnR3pZdEdhZUtlSFFrL3c4CjgxaFFDTHNjN1ZBR1hDQ2VlSnBI
+            bDJDdnV0Z2tUMXJWWXo1R2s0aVV3MjQKLS0tIFdqRkx5QWpVYVRpMENtaVgzUWdC
+            RGtKZlUzbWg0QUtHUEpOTWlwcWNzTDAK40A50LTA0OfqQLQAjAqM7XAe5gPtLOq3
+            eBLNyKp1fTGUJ125l1sHsZHp2bFz/3lMz4kHAYWknKbQ7ADpEZpraA==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:05Z"
+    mac: ENC[AES256_GCM,data:jJhyJfS2zdoQAzvaIUW01Knd+iXOuC5j8aIS6VmYsduzMIV2/9vpsrCfnZtjIDzr6LSUW796yzasMjEedZf9c/TNfOfJ92V9lUUQNaZHTDzyaCPLEwYOwfTVvfBqqUgcPdZPLz3DGbv3llzuAk+V0Sk7MwJjjIHueUr1IgtwrUI=,iv:9WYMS03J56o+o0TM0LrJgcibJxe0SyhlZmCrHDC63j0=,tag:ZJuIVe27Ta6LrGLlxoyZ9Q==,type:str]
+    version: 3.13.3

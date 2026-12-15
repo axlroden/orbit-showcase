@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: ghcr-pull
+    namespace: zitadel
+type: kubernetes.io/dockerconfigjson
+stringData:
+    .dockerconfigjson: ENC[AES256_GCM,data:GSg=,iv:8P7AEfsmArMBsdFOEwxjZEN0q1WYr9CIppDNX3ZJpCs=,tag:jlQLYSvKpjIS30VwYl2+Zg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBQL3ZQaGZqV0dkbUFGRDYv
+            NksycDQrV05uTkVZRS9MbnJWNnF1ZUs2Y1FZCnNxeUxNelJQdDhDbEIvbjNZTjBp
+            b05ndTU2WklOVVNBdXcvdENJQ3JTaTAKLS0tIEJyWmdJZmduQjMwMWFQRDVrQURi
+            dFphQjNnNmp3bWIvQlppbThKclFTc0kKBoo6ZFWtrHGk5JtLEfbI00WOoNYyDVzW
+            QwWQGRjCZmHLKscor+AoQ1+FHWIht8upT0kH6aq6nJCjV1CONtsazQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:03Z"
+    mac: ENC[AES256_GCM,data:tpggeLesSbzp9uvvOlmIZldrlzrPlv6Efhg2VuynJ2yQM76TXyPqcMoFog4xi9r7L+m1kf5Ys/uB+kFmN4u7BvuPHiP0+LX9u2GxdbFeO51SE0dcb3XF0oe8aN205JchT4/fq5IeUjCYOQG4Myvf9QYI8XoKoSBGtRoS4L9MLUg=,iv:UGkJq84tuwiyn5Ji2AY5xXhWq96hM4CFZ8pMDExrIXM=,tag:SsfTZeOYlODEwI+43edtrQ==,type:str]
+    version: 3.13.3

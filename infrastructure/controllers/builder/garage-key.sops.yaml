@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-media-publish
+    namespace: builder
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:rpgA9aa76Hd1V48=,iv:KiZ3yF2ZjJaEO+1GujOGZnzixgnZKu40q0brU5B+9mA=,tag:ZDqLd7K5KvrOHo1LHjxuyw==,type:str]
+    secret-key: ENC[AES256_GCM,data:5IFrqiEABnNyKf5LWiGk,iv:B47Gib1wst+prxXcX14ZxQZlbyuOto57QxX9cduswxc=,tag:3lt60HKnTcGZcsFbHeOcrg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxNElJUU5xZXp2dHVyWk94
+            eFB3aU1vc0g2NzNwZXJzZU1rK2E0bmJ1NWxNClpwU0ljaXoxdGdZbEdEZlI5b3Ny
+            ZlUrVGZ0UTFrVkdQNldpV0hpUm4zRmMKLS0tIDQvcHQxai9FeVVIZFM0VnNtNnlN
+            dDlxNEJkd2E3MVlNTk5uU2wvSHlIQjAKoIywogjnAvlaEjb7q0aOGW+Lu6dBjWv1
+            t6Ya3aWH+XAqF5FxgUj4SberOmLFDQkYTnA2+PBf2nuGjqBApkY0LQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:svTKvYmsbDoKS9LsXMHp9tFxUOrbQw2zbmeR1bM+cZzNRwdc0Alh68rocRP0HlCOe5nE9Gw8WFunhfRB7n+2bZBLHhXIAxOMOiAOUQuMn7GNEb6vxCwnBF1+aiZBWyUy+zYpkE9K+XLRJkRB8kuKWWLLRcw8aNPCpeB22W9fp/A=,iv:onpDD9nBz72dq75G6BL0v1buLWswrnMyoRjGH4EUsoQ=,tag:Rt69SAHlorGxkNxA7t+DKw==,type:str]
+    version: 3.13.3

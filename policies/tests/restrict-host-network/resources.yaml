@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good-explicit-false
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  hostNetwork: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-pod
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  hostNetwork: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-deployment
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: exempt-traefik
+  namespace: traefik
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  hostNetwork: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-in-unlisted-namespace
+  namespace: apps
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  hostNetwork: true

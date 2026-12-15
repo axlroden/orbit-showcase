@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../../../components/helmrelease-defaults
+resources:
+  - namespace.yaml
+  - victoria-metrics.yaml
+  - vm-remote-write.yaml
+  - mktxp-secret.sops.yaml
+  - mktxp.yaml
+  - kube-state-metrics.yaml
+  - node-exporter.yaml
+  - loki-s3.sops.yaml
+  - loki.yaml
+  - loki-rules.yaml
+  - loki-tunnel.yaml
+  - gateway-syslog.yaml
+  - promtail.yaml
+  - grafana-admin.sops.yaml
+  - grafana-oauth.sops.yaml
+  - grafana.yaml
+  - grafana-proxy.sops.yaml
+  - grafana-proxy.yaml
+  - grafana-networkpolicy.yaml
+  - alertmanager-slack.sops.yaml
+  - alertmanager-basicauth.sops.yaml
+  - alertmanager-heartbeat.sops.yaml
+  - alertmanager-smtp.sops.yaml
+  - alertmanager.yaml
+  - alertmanager-smtp-probe.yaml
+  - blackbox-exporter.yaml
+  - vmalert.yaml
+  - ci-watch-secrets.sops.yaml
+  - ci-watch.yaml
+  - dashboards

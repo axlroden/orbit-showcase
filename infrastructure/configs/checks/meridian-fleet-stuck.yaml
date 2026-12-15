@@ -1,0 +1,761 @@
+# Alerts when a meridian box has stopped updating itself. Fails the Job;
+# JobFailed in vmalert picks it up.
+# Reads the autoupdate unit's journal in Loki, not metrics: only one of the two
+# boxes remote-writes metrics, and facts report on a 24h timer. The OUTCOMES come
+# from logs but the INVENTORY comes from nova (nova_gateway_enrolled), because
+# logs conflate a box with a name (a box logs as `nixos` early in every boot).
+# The join key is the static `nas` label, not `host`, which follows the hostname.
+# The matched phrases are systemd's ("Failed with result", "Deactivated
+# successfully"); "autoupdate disabled by" is meridian's and only refines the
+# report. A deliberately disabled box is reported as a problem on purpose: use an
+# Alertmanager silence for a planned hold, never a code exclusion.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: meridian-fleet-stuck-check
+  namespace: monitoring
+spec:
+  # Do not re-suspend or widen the exclusion to turn this green (see
+  # gateway-contact-stale.yaml): that makes the job a pass that cannot fail.
+  suspend: false
+  # Offset off the hour; the 3h window makes the phase against the boxes' 30m
+  # update timer irrelevant.
+  schedule: "13,43 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      # TTL as well as the history limit: see gateway-contact-stale.yaml. 21600 is
+      # JobFailed's 6h window, so evidence is not deleted under a firing alert.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 300
+      # One attempt; a retry cannot change the answer and delays the alert.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: meridian-fleet-stuck-check
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: LOKI
+                  value: http://loki.monitoring.svc:3100
+                # Must match the /tmp mount below (ORB-FSU-10 asserts it); suites point it at a
+                # private dir per run.
+                - name: SCRATCH
+                  value: /tmp
+                # Wider than three 30m update cycles, so one missed run is not an incident.
+                - name: WINDOW
+                  value: 3h
+                # Baseline for the lab exclusion: "was this box ever talking", separate from
+                # WINDOW ("updating now"). Matches gateway-contact-check's INVENTORY_WINDOW so a
+                # box cannot read as parked to one check and stopped to the other.
+                - name: BASELINE_WINDOW
+                  value: 24h
+                # Log lines in BASELINE_WINDOW that separate a box that was reporting from one
+                # that was always quiet; clears boot noise from a briefly powered box.
+                - name: MIN_BASELINE_LINES
+                  value: "100"
+                # Declared floor on non-lab boxes; shares gateway-contact-check's
+                # MIN_PROD_SUBJECTS value because the two jobs share a subject set. Raise it when
+                # the fleet grows; lowering it should show in a diff.
+                - name: MIN_PROD_SUBJECTS
+                  value: "1"
+                # Page size for the newest-first outcome query (~6 lines/box per 3h). Too small
+                # FATALs by name rather than reading a truncated page; raise it, do not trim.
+                - name: LATEST_LIMIT
+                  value: "1000"
+                # nova is the registry of boxes that ought to exist.
+                - name: NOVA
+                  value: http://nova-api.nova.svc
+                # nova's GET /metrics needs the service token (mktxp-secret/nova-token, the same
+                # value as nova's NOVA_METRICS_TOKEN). 401 = the copies drifted; 503 = nova has no
+                # token set.
+                - name: NOVA_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: mktxp-secret, key: nova-token }
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  fail() { echo "FATAL: $1" >&2; exit 1; }
+
+                  # THE TWO NEW FLOORS ARE VALIDATED, and the question that
+                  # earns the code is not "are they validated" but "is there an
+                  # accepted value for which they cover NOTHING". For both that
+                  # value is 0, and 0 is also what a deleted, emptied or
+                  # commented-out declaration reads as under `-u`'s default.
+                  # A floor of zero restores precisely the defect each one
+                  # replaces, so it is refused rather than obeyed.
+                  case "${MIN_PROD_SUBJECTS:-}" in
+                    ''|*[!0-9]*)
+                      fail "MIN_PROD_SUBJECTS='${MIN_PROD_SUBJECTS:-}' is not a positive integer - refusing rather than reading it as a subject floor of nothing" ;;
+                  esac
+                  [ "$MIN_PROD_SUBJECTS" -ge 1 ] \
+                    || fail "MIN_PROD_SUBJECTS=$MIN_PROD_SUBJECTS is not a floor: at zero this check accepts having no production box to watch, which is the vacuous pass the floor exists to prevent"
+                  case "${MIN_BASELINE_LINES:-}" in
+                    ''|*[!0-9]*)
+                      fail "MIN_BASELINE_LINES='${MIN_BASELINE_LINES:-}' is not a positive integer - refusing rather than reading it as a baseline floor of nothing" ;;
+                  esac
+                  [ "$MIN_BASELINE_LINES" -ge 1 ] \
+                    || fail "MIN_BASELINE_LINES=$MIN_BASELINE_LINES is not a floor: at zero every lab box counts as one that WAS reporting, including one that has never logged a line, so a deliberately parked rig would fail this job for ever"
+
+                  # DO NOT REBUILD THIS ON A nova FRESHNESS SERIES. Once the
+                  # inventory comes from nova - which is where it is going, on
+                  # fix/fleet-stuck-nova-inventory - a nova-sourced last_seen_at
+                  # looks like the natural next step for the OUTCOME too. It is
+                  # a trap: that column has three writers, and for mikrotik,
+                  # unifi and lab gateways it is written by TouchGatewaysSeen,
+                  # which is nova recording its OWN successful poll. That is the
+                  # cluster-originated direction - the same one that stayed
+                  # green right through the 2026-08-23 blackout. Take the
+                  # INVENTORY from nova and leave the OUTCOME where it is: in
+                  # the boxes' own journal, which only a box can write.
+                  # gateway-contact-stale.yaml carries the full argument.
+                  #
+                  # AND THE "for mikrotik, unifi and lab gateways" QUALIFIER IS
+                  # TOO GENEROUS - measured 2026-09-05. All six
+                  # enabled gateways carry the SAME last_seen_at to the
+                  # microsecond, meridian included, and the metric advances
+                  # uniformly between scrapes. It is a bulk stamp over the
+                  # enabled set, so it tracks ENABLED and not SEEN for EVERY
+                  # kind - there is no subset of the fleet for which it is the
+                  # freshness signal it looks like. The full measurement is in
+                  # gateway-contact-stale.yaml.
+
+                  # Every Loki call goes through here so that a non-200, a
+                  # non-"success" status or unparseable JSON is a FATAL rather
+                  # than an empty result. An empty result and a broken query
+                  # look identical downstream, and the empty one is the
+                  # reassuring reading - that is the failure mode this check
+                  # exists to remove, so it must not have it itself.
+                  # ONE "now" for every query in the run. The counts are instant
+                  # queries and the newest-outcome read is a range query a few
+                  # seconds later; with Loki's own clock on each, a box whose last
+                  # outcome sat on the WINDOW edge was in the counts and missing
+                  # from `latest`, and the run FATALed with "raise LATEST_LIMIT"
+                  # instead of naming the box.
+                  NOW=$(date +%s)
+                  loki() { # loki <path> <query> [extra args...]
+                    path=$1; q=$2; shift 2
+                    case "$path" in
+                      */query) set -- "$@" --data-urlencode "time=$NOW" ;;
+                      */query_range) set -- "$@" --data-urlencode "end=$NOW" ;;
+                    esac
+                    out=$(curl -sS --max-time 30 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                      || fail "Loki request to $path failed"
+                    echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
+                      || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"
+                    echo "$out"
+                  }
+
+                  #
+                  # -f, AND NOT ONLY THE HEADER. Without it curl exits 0 on a
+                  # 401 and hands the error BODY on as the inventory, which
+                  # contains no nova_gateway_inventory_size - so an auth
+                  # failure was about to be reported as "this build predates
+                  # the gateway inventory, or the metric was renamed". That is
+                  # this repo's own absent-versus-value defect wearing a
+                  # diagnosis: the message names the wrong cause and sends
+                  # whoever reads it to nova's code instead of to the token.
+                  # -f turns the HTTP status into an exit code so the failure
+                  # is classified where it happens.
+                  metrics=$(printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
+                    | curl -sS -f --max-time 30 --config - "$NOVA/metrics") \
+                    || fail "nova metrics request failed - the fleet inventory is unreadable, and an unreadable inventory is not a pass. curl exit 22 is an HTTP error, and the two worth naming are 401 - the NOVA_TOKEN this job carries has drifted apart from the NOVA_METRICS_TOKEN nova holds, two copies of one value - and 503, nova carrying no token at all"
+
+                  # The instrument check, kept from the Loki-inventory version
+                  # and still load-bearing now that the inventory is nova's.
+                  # nova can hand us a perfect list of boxes while the log path
+                  # that reports their OUTCOMES is dead - and every box would
+                  # then read as NO OUTCOME, which is a fleet-wide alarm raised
+                  # by a broken instrument rather than by a broken fleet.
+                  scalar() { jq -r '.data.result[0].value[1] // "0"'; }
+
+                  seen=$(loki /loki/api/v1/query \
+                           "sum(count_over_time({job=\"meridian\"} [$WINDOW]))" | scalar)
+
+                  # WHAT TOTAL SILENCE DOES AND DOES NOT PROVE. Until ticket
+                  # this branch asserted the silence WAS an instrument outage -
+                  # "This is an outage of the INSTRUMENT or of the log path, not
+                  # evidence that the fleet has stopped updating". It cannot
+                  # know that from `seen` alone, because a fleet with no live
+                  # meridian box in it produces exactly the same zero. On
+                  # 2026-09-02 that is what happened: vm900-meridian-fallback
+                  # logged its last line at 13:24:49Z and no meridian box
+                  # logged anything until zz-lab-meridian was commissioned
+                  # 2026-09-03 ~08:45Z. The instrument was fine for all 19h -
+                  # traefik and loki-0 carried zero restarts across the window -
+                  # and the message sent ticket to hunt a promtail wedge that
+                  # was never in this path at all. Same absent-versus-value
+                  # defect wearing a diagnosis as the -f case above.
+                  #
+                  # So ASK a second source before naming a cause. job=unifi and
+                  # job=mikrotik are the other fleet log streams: those gateways
+                  # cannot run a shipper, so gateway-syslog-alloy receives their
+                  # syslog over the same WireGuard tunnel and pushes it into
+                  # this same Loki (infrastructure/controllers/monitoring/
+                  # gateway-syslog.yaml).
+                  #
+                  # WHAT THE CONTROL COVERS, EXACTLY, because half a
+                  # discriminator sold as a whole one is how this branch got
+                  # wrong the first time. Shared with the meridian stream: the
+                  # WireGuard tunnel and Loki's ingest and query path. NOT
+                  # shared: meridian boxes run Alloy ON-BOX and push through the
+                  # loki.fleet traefik ingress (loki-tunnel.yaml), whereas
+                  # syslog arrives at an in-cluster Alloy that talks to the Loki
+                  # service directly. So co-tenant traffic clears the shared
+                  # half and leaves the meridian-only half open, and the message
+                  # below says which of the two remains rather than picking one.
+                  if ! awk -v n="$seen" 'BEGIN { exit !(n + 0 > 0) }'; then
+                    cotenant=$(loki /loki/api/v1/query \
+                                 "sum(count_over_time({job=~\"unifi|mikrotik\"} [$WINDOW]))" | scalar)
+                    if awk -v n="$cotenant" 'BEGIN { exit !(n + 0 > 0) }'; then
+                      fail "no meridian box logged anything at all in the last $WINDOW, but the syslog fleet did ($cotenant line(s) on job=unifi|mikrotik) - so the tunnel and Loki are both carrying fleet logs, and this silence is NOT a whole-instrument outage. Two causes remain and this check cannot separate them: either every meridian box is down or dark, or the meridian-only leg is broken - on-box Alloy (meridian repo modules/logship.nix) or the loki.fleet traefik ingress. gateway-contact-check separates them: it measures the boxes' traffic to nova over a path that shares nothing with Loki, so if it reports the boxes IN CONTACT they are alive and the log leg is at fault"
+                    fi
+                    fail "no meridian box logged anything at all in the last $WINDOW, and neither did the syslog fleet (job=unifi|mikrotik is silent too) - two independent groups of gateways going quiet together is the INSTRUMENT, not the fleet. Look at what they share: the WireGuard tunnel, and Loki's ingest. Not at the boxes"
+                  fi
+
+                  # nova publishes the inventory SIZE unconditionally, at zero
+                  # too. That is what makes "nova says the fleet is empty"
+                  # different from "nova is not answering", and it is the only
+                  # reason this check can tell them apart: a count of the
+                  # per-gateway series cannot, because an empty count returns
+                  # no series at all and reads exactly like an outage.
+                  size=$(echo "$metrics" | sed -n 's/^nova_gateway_inventory_size \([0-9][0-9]*\)$/\1/p' | head -1)
+                  [ -n "$size" ] || fail "nova answered but published no nova_gateway_inventory_size - this build predates the gateway inventory, or the metric was renamed. The fleet cannot be enumerated"
+
+                  # kind= matters as much as enabled=. nova's registry holds
+                  # mikrotik, unifi, observer and ruckus gateways too, and none
+                  # of them run meridian or ship a job=meridian log stream. An
+                  # inventory that included them would report every one as NO
+                  # OUTCOME forever - the same defect this change removes, just
+                  # sourced from the registry instead of the logs.
+                  boxes=$(echo "$metrics" \
+                          | grep '^nova_gateway_enrolled{' \
+                          | grep 'kind="meridian"' \
+                          | sed -n 's/.*[{,]nas="\([^"]*\)".*/\1/p' \
+                          | sort -u)
+                  [ -n "$boxes" ] || fail "nova publishes an inventory of $size enabled gateway(s), none of them kind=meridian - either the fleet has been disabled wholesale or the kind label is gone, and neither is a pass"
+                  echo "enabled meridian gateways in nova: $(echo "$boxes" | tr '\n' ' ')(of $size enabled gateway(s) of all kinds)"
+
+                  # LAB GATEWAY EXCLUSION. nova publishes nova_gateway_lab for
+                  # every gateway on a hotel with the lab flag set. Lab gateways
+                  # are informational: their update status is still reported, but
+                  # they never contribute to the FAIL verdict. This prevents a
+                  # lab box (which may be intentionally offline) from driving a
+                  # false-red CronJob. Keyed on the flag, not on a name, so the
+                  # next lab box does not re-open this.
+                  lab_nas=$(echo "$metrics" \
+                            | grep '^nova_gateway_lab{' \
+                            | sed -n 's/.*[{,]nas="\([^"]*\)".*/\1/p' \
+                            | sort -u)
+
+                  # CONTROL 1b - IS THE JOIN LABEL ACTUALLY ON THE LINES?
+                  #
+                  # Every query below groups by `nas`, and LogQL does not error
+                  # on a label that is not there: it drops it. MEASURED against
+                  # production Loki on 2026-09-06 18:53Z, before either box had
+                  # taken meridian #95:
+                  #
+                  #   sum by (nas) (count_over_time({job="meridian"} [3h]))
+                  #     -> ONE series, metric {}, value 1717
+                  #
+                  # All 1717 lines from BOTH boxes collapsed into a single
+                  # label-less series that jq renders as the host name `null`.
+                  # Every box would then have matched no row in any fixture
+                  # file, read nlive=0, and been reported SILENT - a fleet-wide
+                  # red naming the boxes for a fault that is entirely in the
+                  # shipper. That is this job's own defect - an absence read as a
+                  # fact about the fleet - re-entered through the join key, and
+                  # it is not hypothetical for the ~30 minutes it takes the fleet
+                  # to autoupdate onto a revision that adds the label.
+                  #
+                  # `nas=""` matches streams where the label is ABSENT, which is
+                  # the state to catch; a present-but-empty label is the same
+                  # defect and the same matcher covers it. It is a fifth query
+                  # and it earns itself: no assertion about a per-box count can
+                  # detect this, because the failure removes the box rather than
+                  # changing its number.
+                  #
+                  # THE VERDICT IS DEFERRED UNTIL `live` IS IN HAND, and that is
+                  # the difference between naming the danger and naming its
+                  # precondition. Unlabelled lines are only dangerous when they
+                  # HIDE A BOX, and whether they do is decidable: if every
+                  # gateway nova enrols has a labelled series of its own, no box
+                  # is invisible and the unlabelled lines are residue from before
+                  # the fleet took the label. Failing on their mere presence
+                  # would red this job for a full $WINDOW after a completely
+                  # correct rollout - measured: at 19:20Z, twenty minutes after
+                  # both boxes had taken the label and while both were reporting
+                  # normally, 1596 pre-rollout lines were still inside the 3h
+                  # window. A check that cries during its own correct deployment
+                  # teaches people to ignore it, which is the failure mode this
+                  # whole file is built against.
+                  #
+                  # So it splits: hidden box -> FATAL, residue -> NOTE. The
+                  # partial case a box could still slip through - Alloy losing
+                  # MERIDIAN_NAS_ID mid-window, so the box has labelled lines
+                  # early and unlabelled ones after - does not read as SILENT
+                  # (its early lines keep the count non-zero) but does read from
+                  # an undercounted, possibly stale set. The NOTE names that
+                  # explicitly rather than leaving it to be inferred.
+                  unlabelled=$(loki /loki/api/v1/query \
+                                 "sum(count_over_time({job=\"meridian\", nas=\"\"} [$WINDOW]))" | scalar)
+
+                  counts() { # counts <line filter> -> "nas<TAB>count" lines
+                    loki /loki/api/v1/query \
+                      "sum by (nas) (count_over_time({job=\"meridian\"} |= \"$1\" [$WINDOW]))" \
+                      | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
+                  }
+
+                  counts 'meridian-autoupdate.service: Failed with result'    > "$SCRATCH/failed"
+                  counts 'meridian-autoupdate.service: Deactivated successfully' > "$SCRATCH/ok"
+                  counts 'autoupdate disabled by'                             > "$SCRATCH/off"
+
+                  count_for() { awk -F'\t' -v h="$2" '$1==h {print $2; found=1} END {if (!found) print 0}' "$1"; }
+
+                  # PER-BOX LIVENESS. CONTROL 1 asks whether meridian logged
+                  # ANYTHING fleet-wide; this asks it per box, which is the fact
+                  # that separates the two readings of an empty outcome vector:
+                  #
+                  #   the fleet is chatty and nobody says the magic words
+                  #       -> the vocabulary drifted; an INSTRUMENT fault
+                  #   a required box has said nothing at all
+                  #       -> that box stopped speaking; the FLEET fault this
+                  #          check exists for, and the more serious of the two
+                  #
+                  # Measured 2026-09-03: the canary hung inside
+                  # `switch-to-configuration switch` at 09:15:23Z and went mute,
+                  # while its earlier lines were still inside the window and kept
+                  # CONTROL 1 satisfied. CONTROL 2 then reported a renamed unit -
+                  # true first sentence, wrong cause, and it sent whoever read it
+                  # to the wrong repo. Nothing had been renamed: the other box
+                  # had logged `Deactivated successfully` 251 times in the
+                  # preceding 7d, so the vocabulary was intact.
+                  live() { # live -> "nas<TAB>lines" for every box, no filter
+                    loki /loki/api/v1/query \
+                      "sum by (nas) (count_over_time({job=\"meridian\"} [$WINDOW]))" \
+                      | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
+                  }
+                  live > "$SCRATCH/live"
+
+                  # CONTROL 1b's VERDICT, now that `live` can say whether the
+                  # unlabelled lines hide a box. See the query above for the
+                  # argument and the measurement; this is only its decision.
+                  if awk -v n="$unlabelled" 'BEGIN { exit !(n + 0 > 0) }'; then
+                    hidden=""
+                    for box in $boxes; do
+                      [ "$(count_for "$SCRATCH/live" "$box")" -eq 0 ] && hidden="$hidden $box"
+                    done
+                    if [ -n "$hidden" ]; then
+                      fail "$unlabelled meridian log line(s) in the last $WINDOW carry no \`nas\` label, and this check joins on \`nas\` - so those lines belong to no box here. nova enrols$hidden and NONE of them has a labelled line, which is exactly what a box writing the unlabelled ones looks like from here: it would be reported SILENT no matter how healthy it is. Refusing to guess, because the guess this job must never make is that an absence it cannot see into is a fact about the fleet. A box ships \`nas\` from meridian's modules/logship.nix (ticket, meridian #95) out of \$MERIDIAN_NAS_ID; a box missing it runs a revision older than that, or its Alloy has no MERIDIAN_NAS_ID in its environment"
+                    fi
+                    echo "NOTE: $unlabelled meridian log line(s) in the last $WINDOW carry no \`nas\` label, but every gateway nova enrols has a labelled series of its own, so no box is hidden by them and the verdicts below stand. Expected for up to $WINDOW after the fleet takes meridian #95 - these are pre-rollout lines aging out. If it persists past that, a box is shipping without \$MERIDIAN_NAS_ID part of the time, and its counts here are undercounted by whatever it wrote unlabelled" >&2
+                  fi
+
+                  # PER-BOX BASELINE. The same question as `live` asked over a
+                  # much wider window, and its only consumer is the lab
+                  # exclusion below: it separates a lab box that is
+                  # INTENTIONALLY parked - quiet here too - from one that was
+                  # talking and stopped. Without it the exclusion cannot tell
+                  # those apart and excuses both, which is what let
+                  # vm900-meridian-fallback go dark for 30h18m in 2026-09 while
+                  # this job printed a true line about it every hour and carried
+                  # none of it in an exit code.
+                  #
+                  # It is a fourth query and it is worth one: the alternative is
+                  # widening WINDOW, which would wreck the verdicts - a 24h
+                  # WINDOW lets a success from yesterday morning outvote a box
+                  # that wedged at lunchtime, the exact defect ticket removed.
+                  # The two windows answer different questions and have to stay
+                  # separate.
+                  baseline() { # baseline -> "nas<TAB>lines" over BASELINE_WINDOW
+                    loki /loki/api/v1/query \
+                      "sum by (nas) (count_over_time({job=\"meridian\"} [$BASELINE_WINDOW]))" \
+                      | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
+                  }
+                  baseline > "$SCRATCH/baseline"
+
+                  # ...AND THE BASELINE REACHES BACK BEFORE THE LABEL DID.
+                  # CONTROL 1b above is a FATAL over $WINDOW, which is the right
+                  # scope for the verdicts - but this query runs over the much
+                  # wider $BASELINE_WINDOW, so for the first $BASELINE_WINDOW
+                  # after the fleet takes the label-carrying revision it still
+                  # spans lines written before it. Those bucket into the
+                  # label-less series jq renders as `null`, and the box's own row
+                  # is short by exactly that many lines.
+                  #
+                  # It matters for one consumer and it is the dangerous one: an
+                  # undercounted baseline can fall below MIN_BASELINE_LINES and
+                  # flip the lab exclusion from "was reporting" to "deliberately
+                  # parked", which is the ticket defect - a lab box that STOPPED
+                  # read as one that was never talking - re-entered for a day by
+                  # a rollout. Making it FATAL here instead would red this job
+                  # for a full $BASELINE_WINDOW after a perfectly correct
+                  # rollout, so it is a NOTE: it costs no query (the row is
+                  # already in the file) and it says which direction the error
+                  # runs in, which is what a reader needs.
+                  #
+                  # A FLAG AND `exit !f`, NOT `{exit 0} END {exit 1}`. awk runs
+                  # its END block on the way out of an `exit` in a rule, so the
+                  # END's status REPLACES the rule's - the second spelling can
+                  # only ever exit 1 and this NOTE could never print. It was
+                  # written that way and shipped nowhere only because a live run
+                  # against production caught it: 16105 unlabelled lines sat in
+                  # the 24h baseline at 19:40Z on 2026-09-06 and the guard said
+                  # nothing. Same shape as every other dead guard this file
+                  # argues against - it reads as "no unlabelled lines", which is
+                  # the reassuring answer, from a control that never ran.
+                  if awk -F'\t' '$1=="<no-nas>" && $2+0 > 0 {f=1} END {exit !f}' "$SCRATCH/baseline"; then
+                    echo "NOTE: $(awk -F'\t' '$1=="<no-nas>" {print $2}' "$SCRATCH/baseline") line(s) in the last $BASELINE_WINDOW carry no \`nas\` label, so they belong to no box here and every per-box baseline below is UNDERCOUNTED by its share of them. Expected for up to $BASELINE_WINDOW after the fleet takes meridian #95 and harmless while the counts stay well over MIN_BASELINE_LINES=$MIN_BASELINE_LINES; the error runs toward reading a lab box that stopped as one that was never talking, never the other way" >&2
+                  fi
+
+                  # THE LATEST OUTCOME, NOT THE COUNT OF THEM.
+                  #
+                  # The old classification read two counts over the window and
+                  # never looked at their ORDER, so STUCK was reachable only for
+                  # a box that had not succeeded ONCE in $WINDOW. Measured
+                  # 2026-09-03 on the canary: fail 09:15, fail 09:54,
+                  # ok 10:26, ok 11:05 read as "updating normally (2 successful,
+                  # 2 failures)" and that verdict was right only because the
+                  # failures happened to sort first. Invert it - succeed twice,
+                  # then wedge twice - and the counts are identical, the box is
+                  # wedged RIGHT NOW, and the check prints the same green line
+                  # until the last success ages out, up to three hours later.
+                  # With the boxes' timer at 30m that is six cycles in which a
+                  # stale success outvotes every later failure.
+                  #
+                  # The order is in the Loki response and was being thrown away
+                  # by count_over_time. A log query with direction=backward
+                  # returns the newest entry first, so ONE extra query settles it
+                  # for every host at once.
+                  #
+                  # ONLY THE TWO TERMINAL OUTCOMES. `autoupdate disabled by` is
+                  # deliberately NOT in this regex: a disabled box prints it and
+                  # then exits 0, so systemd logs `Deactivated successfully`
+                  # immediately after it, every cycle. Its latest outcome is
+                  # therefore ALWAYS a success, and deciding DISABLED from
+                  # recency would make the kill-switch verdict unreachable. That
+                  # one stays a count, and the comment above says why the count
+                  # is the right instrument there.
+                  #
+                  # A box may arrive in several streams (Loki splits on
+                  # detected_level and unit - and on `host` too, which is now one
+                  # more splitter rather than the key, so a box renamed mid-window
+                  # arrives under two host values and ONE nas and is correctly
+                  # reduced to a single subject here). The newest entry is taken
+                  # across streams per box, and compared as a STRING: these are
+                  # 19-digit nanosecond stamps and jq's tonumber is a double,
+                  # which cannot separate two lines in the same second.
+                  latest() { # latest -> "nas<TAB>FAILED|OK" for the newest outcome
+                    loki /loki/api/v1/query_range \
+                      "{job=\"meridian\"} |~ \"meridian-autoupdate.service: (Failed with result|Deactivated successfully)\"" \
+                      --data-urlencode "since=$WINDOW" \
+                      --data-urlencode "limit=$LATEST_LIMIT" \
+                      --data-urlencode "direction=backward" \
+                      | jq -r '
+                          [ .data.result[]? | (.stream.nas // "<no-nas>") as $h | .values[] | {h:$h, ts:.[0], line:.[1]} ]
+                          | group_by(.h)
+                          | map(sort_by([(.ts | length), .ts]) | last)
+                          | .[]
+                          | "\(.h)\t\(if (.line | test("Failed with result")) then "FAILED" else "OK" end)"'
+                  }
+                  latest > "$SCRATCH/latest"
+
+                  # TRUNCATION IS NOT AN ANSWER. direction=backward drops the
+                  # OLDEST entries at the limit, which is the right end to lose -
+                  # but a single very chatty box can still fill the page and
+                  # leave a quieter one with no entry at all, and that box would
+                  # then read as having no latest outcome while its counts say
+                  # otherwise. Detect the disagreement rather than assume it away.
+                  # `<no-nas>` IS NOT A BOX AND MUST NOT BE ENUMERATED AS ONE.
+                  # It is the name the queries above give the label-less bucket,
+                  # and it is deliberately a string no nas_identifier can be
+                  # rather than jq's `null` - which is what it rendered as until
+                  # a live run printed "NOTE: null is logging meridian-autoupdate
+                  # outcomes but is not an enabled meridian gateway in nova".
+                  # Left in, it does two harmful things here: it invents a box in
+                  # the unknown-name NOTE below, and it can FATAL this truncation
+                  # guard for a bucket that has no entry in the newest page.
+                  # CONTROL 1b already reports the same lines, with a cause.
+                  has_latest() { awk -F'\t' -v h="$1" '$1==h {f=1} END {exit !f}' "$SCRATCH/latest"; }
+                  for h in $(cut -f1 "$SCRATCH/failed" "$SCRATCH/ok" | grep -v '^$' | grep -vxF '<no-nas>' | sort -u); do
+                    has_latest "$h" || \
+                      fail "$h has autoupdate outcomes in the window but none came back in the newest-$LATEST_LIMIT page, so its latest outcome is unknown. Raise LATEST_LIMIT: a verdict read from a truncated page is a guess, and this check exists because a guess read as health"
+                  done
+
+                  # LAB GATEWAY EXCLUSION. Intersect boxes with lab_nas to find
+                  # lab-flagged gateways in the required set. These are reported
+                  # but not counted as failures.
+                  lab_required=""
+                  if [ -n "$lab_nas" ]; then
+                    lab_required=$(printf '%s\n' $boxes $lab_nas | sort | uniq -d)
+                  fi
+
+                  # THE EXCLUSION MUST NOT EAT THE WHOLE SUBJECT SET. If every
+                  # meridian box nova enrols is lab-flagged, nothing left in the
+                  # loop below can increment problems, and this job returns 0
+                  # whether the fleet is updating or frozen - the same
+                  # pass-from-an-absence the job was built to remove, re-entered
+                  # through the flag instead of through the log. FATAL, on the
+                  # same rule as an empty box list above.
+                  #
+                  # Not theoretical. Measured against production nova on
+                  # 2026-09-02: both meridian gateways (zz-lab-meridian AND
+                  # vm900-meridian-fallback) sit on the `zz-lab` hotel, which
+                  # migration 0085 flipped to lab = true, so nova_gateway_lab
+                  # covers the entire meridian fleet.
+                  prod_boxes=""
+                  for box in $boxes; do
+                    echo "$lab_required" | grep -qxF "$box" || prod_boxes="$prod_boxes $box"
+                  done
+                  [ -n "$prod_boxes" ] || fail "every kind=meridian gateway nova enrols is lab-flagged ($(echo $lab_required | tr '\n' ' ')), so this check has no production box left to watch. Reporting OK from that would be a pass that cannot fail. Either a production meridian box is missing from nova's registry - check which hotel it is filed under - or the fleet really is entirely lab, in which case suspend this CronJob deliberately rather than leave it green for ever"
+
+                  # ...AND EMPTY IS TOO LATE TO NOTICE IT. The guard above is
+                  # the cliff edge; this is the fence in front of it. Every
+                  # count above zero read identically to the old code, so a
+                  # fleet narrowing from three real boxes to one lost two thirds
+                  # of its coverage without a single line saying so - the job
+                  # kept printing OK while the sample behind that OK shrank.
+                  # Coverage that decays quietly is the same defect as an
+                  # absence that reads as health, arriving one decommission at a
+                  # time instead of all at once.
+                  #
+                  # A SHORTFALL IS A CONFIGURATION ERROR and is deliberately not
+                  # reported as a box fault. Nothing is wrong with the boxes
+                  # that remain; what is wrong is that this job no longer
+                  # watches what it was declared to watch, and whoever reads the
+                  # failure has to go to nova's registry or to
+                  # MIN_PROD_SUBJECTS, not to a box.
+                  prod_count=$(echo $prod_boxes | wc -w | tr -d ' ')
+                  if [ "$prod_count" -lt "$MIN_PROD_SUBJECTS" ]; then
+                    fail "CONFIGURATION: this check is declared to watch at least $MIN_PROD_SUBJECTS non-lab kind=meridian box(es) and only $prod_count survived ($(echo $prod_boxes)). nova enrols $(echo $boxes | wc -w | tr -d ' ') as kind=meridian and the lab exclusion took $(echo $lab_required | tr '\n' ' '). A verdict drawn from fewer subjects than declared is not the verdict this job promises: either a box has left nova's registry or been moved onto a lab hotel - check which hotel it is filed under - or the fleet really is this small, in which case lower MIN_PROD_SUBJECTS deliberately so the loss of coverage lands in a diff rather than in a silence"
+                  fi
+
+                  # Say the surviving count on EVERY run, green ones included.
+                  # The shortfall above is only reachable by someone reading a
+                  # red job; this line puts the number in front of whoever reads
+                  # a green one, which is the only way the thinness gets noticed
+                  # before it becomes a failure.
+                  echo "non-lab meridian subjects: $prod_count of $(echo $boxes | wc -w | tr -d ' ') enrolled (declared floor $MIN_PROD_SUBJECTS):$prod_boxes"
+
+                  # CONTROL 2 - COULD THE QUERIES HAVE MATCHED. Borrowed from
+                  # zabbix-declaration-stale-check, which asks this one level
+                  # deeper than a liveness control does. The three outcomes are
+                  # matched by their TEXT, so a renamed unit or a reworded
+                  # systemd message returns nothing for every box - and CONTROL
+                  # 1 would not notice, because the boxes are still logging
+                  # plenty of other things.
+                  #
+                  # CONTROL 1 having passed is what makes this readable: logs
+                  # ARE arriving and not one of them looks like an autoupdate
+                  # outcome. It costs no extra query - it asks the data the
+                  # verdicts are drawn from.
+                  #
+                  # IT NOW HAS TO EARN THE CAUSE IT NAMES. "Nobody said the magic
+                  # words" has two causes and this message asserted the milder
+                  # one. It is only an instrument fault if the boxes that would
+                  # be speaking are, in fact, speaking - so the FATAL fires ONLY
+                  # when every required box is live. When a required box has gone
+                  # silent, that is the louder fact and it belongs to that box:
+                  # the run continues and the loop below reports it as SILENT,
+                  # which it could never do while this control aborted first.
+                  #
+                  # It moved down here from above the exclusion guard because it
+                  # needs to know WHICH boxes are required, and that is
+                  # prod_boxes. Neither control was softened to do it: an
+                  # all-lab fleet is still a FATAL before this, a dead log path
+                  # is still a FATAL before that, and a chatty fleet with no
+                  # outcome vocabulary is still a FATAL here.
+                  if [ ! -s "$SCRATCH/failed" ] && [ ! -s "$SCRATCH/ok" ] && [ ! -s "$SCRATCH/off" ]; then
+                    silent_required=""
+                    for box in $prod_boxes; do
+                      [ "$(count_for "$SCRATCH/live" "$box")" -eq 0 ] && silent_required="$silent_required $box"
+                    done
+                    if [ -z "$silent_required" ]; then
+                      fail "meridian is logging in the last $WINDOW, every gateway nova requires is logging, and not one line matched any autoupdate outcome for any box. The unit was renamed, the messages were reworded, or the log format changed under this check - a zero from a query that can no longer match is not evidence that a box is stuck"
+                    fi
+                    echo "no autoupdate outcome matched anywhere, and$silent_required logged nothing at all in the last $WINDOW - it is not that outcomes stopped matching, it is that the box(es) stopped speaking. Reported per box below" >&2
+                  fi
+
+                  problems=0
+                  # A `nas` that is logging autoupdate outcomes but is not in
+                  # nova's inventory. NOT a failure - it is the line that
+                  # explains one. A box whose Loki `nas` differs from its
+                  # nas_identifier in nova shows up as NO OUTCOME or SILENT under
+                  # the registry name, which is correct but baffling on its own;
+                  # printing the unmatched name beside it turns a mystery into an
+                  # obvious mis-enrolment. Costs no extra query - these are the
+                  # names the three outcome queries above already returned. It
+                  # sits after the no-outcome-matched guard so a wholesale
+                  # log-format change is reported as that, rather than as every
+                  # box in the fleet having been renamed.
+                  #
+                  # `nas` RAISES THE BAR FOR REACHING THIS AT ALL, which is the
+                  # point of a hostname change moved every stream in one
+                  # second and landed here, whereas `nas` moves only on a
+                  # re-claim. What survives is the genuine case - a box enrolled
+                  # in nova under one identity and shipping under another.
+                  logged=$(cat "$SCRATCH/failed" "$SCRATCH/ok" "$SCRATCH/off" | cut -f1 | grep -v '^$' | grep -vxF '<no-nas>' | sort -u)
+                  unknown=""
+                  for h in $logged; do
+                    echo "$boxes" | grep -qxF "$h" || {
+                      unknown="$unknown $h"
+                      echo "NOTE: $h is logging meridian-autoupdate outcomes but is not an enabled meridian gateway in nova - a box nova does not know it runs, or one enrolled under a different nas_identifier than the one its Alloy ships" >&2
+                    }
+                  done
+
+                  # SAY WHEN THE TWO HALVES MIGHT BE ONE BOX.
+                  #
+                  # The 09-06 run printed both halves of a single event and
+                  # joined neither to the other: vm900-meridian-fallback SILENT,
+                  # meridian-lab-01 unknown. Two true lines, one box, and the
+                  # reader had to notice the coincidence unaided - which nobody
+                  # did for three runs. Joining on `nas` is what stops a RENAME
+                  # producing that pair, but a re-claim or a mis-enrolment still
+                  # can, and then it looks exactly the same from here.
+                  #
+                  # So the inference is stated rather than left to be made. It is
+                  # deliberately NOT a verdict and changes no exit code: which of
+                  # the two identities is the stale one is a fact in nova's
+                  # registry and on the box, and this job can see neither. It
+                  # asserts only what its own two observations support - that a
+                  # missing name and an unexpected name appearing together are
+                  # more likely one box than two independent faults.
+                  silent_boxes=""
+                  for box in $boxes; do
+                    [ "$(count_for "$SCRATCH/live" "$box")" -eq 0 ] && silent_boxes="$silent_boxes $box"
+                  done
+                  if [ -n "$unknown" ] && [ -n "$silent_boxes" ]; then
+                    echo "NOTE: nova expects$silent_boxes and sees no logs from it, while$unknown is logging and nova does not know it. Consider these ONE box under two identities before treating them as two faults - a re-claim that moved the box's \$MERIDIAN_NAS_ID without moving its nova enrolment, or the reverse, produces exactly this pair. The verdicts below are still reported per name, because which identity is the stale one is in nova's registry and on the box, and this check can see neither" >&2
+                  fi
+
+                  latest_for() { awk -F'\t' -v h="$1" '$1==h {print $2; f=1} END {if (!f) print "NONE"}' "$SCRATCH/latest"; }
+
+                  for box in $boxes; do
+                    nfail=$(count_for "$SCRATCH/failed" "$box")
+                    nok=$(count_for "$SCRATCH/ok" "$box")
+                    noff=$(count_for "$SCRATCH/off" "$box")
+                    nlive=$(count_for "$SCRATCH/live" "$box")
+                    last=$(latest_for "$box")
+                    is_lab=0
+                    echo "$lab_required" | grep -qxF "$box" && is_lab=1
+                    # ORDER OF THE ARMS IS THE ORDER OF THE EVIDENCE. Silence is
+                    # tested before every outcome arm because a box that has said
+                    # nothing at all cannot have produced one, and it is a
+                    # stronger statement than any of them; DISABLED stays first
+                    # because a box printing the kill-switch line is by
+                    # definition not silent, and because that verdict is the one
+                    # a human deliberately caused.
+                    if [ "$noff" -gt 0 ]; then
+                      if [ "$is_lab" -eq 1 ]; then
+                        echo "DISABLED (lab): $box has autoupdate switched off (lab-flagged, not counted as a failure)" >&2
+                      else
+                        echo "DISABLED: $box has autoupdate switched off (/etc/meridian/context/autoupdate.disabled) - it is not tracking prod and nothing else will say so" >&2
+                        problems=$((problems+1))
+                      fi
+                    elif [ "$nlive" -eq 0 ]; then
+                      # SILENT, and it is not the same fact as NO OUTCOME. NO
+                      # OUTCOME is a box that is talking and never mentions the
+                      # updater - a timer that is not firing. SILENT is a box
+                      # that has stopped talking, which is what a wedge inside
+                      # `switch-to-configuration` looks like from here: the
+                      # switch stops the log shipper and then never finishes, so
+                      # the box is up, pingable, and mute.
+                      if [ "$is_lab" -eq 1 ]; then
+                        # THE LAB EXCLUSION HAS TO TELL TWO SILENCES APART.
+                        #
+                        # It was written for a box that is INTENTIONALLY off - a
+                        # rig somebody powers down over a weekend must not page
+                        # anyone - and it discharged that by excusing every
+                        # silence from a lab-flagged box. That is wider than the
+                        # reason for it, and the extra width let
+                        # vm900-meridian-fallback sit dark from 2026-09-02
+                        # 13:24Z to 09-03 19:42Z, 30h18m, while this job printed
+                        # a true SILENT line about it that no exit code carried
+                        #. The cause was real - wg-watchdog
+                        # deferring to a wgportal-up that an aborted
+                        # switch-to-configuration had left stopped, fixed in
+                        # ticket - and this check saw it the entire time.
+                        #
+                        # THE DISCRIMINATOR IS THE BASELINE, and it is only
+                        # meaningful because BASELINE_WINDOW is much wider than
+                        # WINDOW: a parked rig is quiet in both, a box that
+                        # stopped is loud in the wide one and mute in the narrow
+                        # one. vm900 had logged continuously for the 48h before
+                        # it went dark, so the two states were never ambiguous -
+                        # merely never distinguished.
+                        #
+                        # ONLY SILENCE-AFTER-SPEECH IS RECLAIMED. DISABLED,
+                        # STUCK and NO OUTCOME stay excused for a lab box below:
+                        # a rig with its updater switched off or failing is lab
+                        # business, and this card's fact is a box that stopped
+                        # reporting, not one that reports something unwelcome.
+                        nbase=$(count_for "$SCRATCH/baseline" "$box")
+                        if [ "$(printf '%.0f' "$nbase")" -ge "$MIN_BASELINE_LINES" ]; then
+                          echo "SILENT (lab, WAS REPORTING): $box is lab-flagged but it is not intentionally off - it logged $nbase line(s) in the last $BASELINE_WINDOW and has now said nothing for $WINDOW. A lab box that stops is still a box that stopped, and the lab flag excuses a box that was never talking, not one that quit. Counted as a failure" >&2
+                          problems=$((problems+1))
+                        else
+                          echo "SILENT (lab): $box has logged nothing at all in the last $WINDOW, and only $nbase line(s) in $BASELINE_WINDOW - quiet throughout, so this reads as a rig that is deliberately parked (lab-flagged, not counted as a failure)" >&2
+                        fi
+                      else
+                        echo "SILENT: $box has logged nothing at all in the last $WINDOW - not one line of any kind, so this is not the updater being quiet, it is the box. An update wedged inside switch-to-configuration looks exactly like this: still answering ICMP and ssh, with its log shipper stopped by the half-finished switch" >&2
+                        problems=$((problems+1))
+                      fi
+                    elif [ "$last" = "FAILED" ]; then
+                      # THE LATEST OUTCOME DECIDES, NOT THE TALLY. The arm this
+                      # replaces required nok -eq 0, so one older success
+                      # anywhere in the window outvoted every later failure and a
+                      # box that had wedged minutes ago read as "updating
+                      # normally" for up to $WINDOW.
+                      if [ "$is_lab" -eq 1 ]; then
+                        echo "STUCK (lab): $box - meridian-autoupdate's most recent outcome in the last $WINDOW is a failure (${nfail} failure(s), ${nok} success(es)) (lab-flagged, not counted as a failure)" >&2
+                      else
+                        echo "STUCK: $box - meridian-autoupdate's most recent outcome in the last $WINDOW is a FAILURE (${nfail} failure(s), ${nok} success(es)). Any successes here are older than that failure, so the box is frozen NOW on whatever revision it already had; see the unit's journal for why" >&2
+                        problems=$((problems+1))
+                      fi
+                    elif [ "$nfail" -eq 0 ] && [ "$nok" -eq 0 ]; then
+                      if [ "$is_lab" -eq 1 ]; then
+                        echo "NO OUTCOME (lab): $box logged nothing from meridian-autoupdate in the last $WINDOW (lab-flagged, not counted as a failure)" >&2
+                      else
+                        echo "NO OUTCOME: $box is logging ($nlive line(s) in the last $WINDOW) but nothing from meridian-autoupdate - the timer is not running, or the unit never reaches an outcome. Not updating is indistinguishable from this, so it is reported rather than assumed healthy" >&2
+                        problems=$((problems+1))
+                      fi
+                    else
+                      echo "  $box: updating normally (most recent outcome is a success; ${nok} successful run(s) in the last $WINDOW, ${nfail} failure(s))"
+                    fi
+                  done
+
+                  if [ "$problems" -gt 0 ]; then
+                    echo "FAIL: $problems of $(echo "$boxes" | wc -w | tr -d ' ') meridian box(es) are not tracking the prod release branch" >&2
+                    exit 1
+                  fi
+                  echo "OK: every meridian box has completed an autoupdate run in the last $WINDOW"
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              # readOnlyRootFilesystem: the script writes fixtures to /tmp (ORB-FSU-10 checks
+              # this against the manifest).
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

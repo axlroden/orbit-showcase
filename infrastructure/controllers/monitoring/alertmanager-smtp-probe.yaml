@@ -1,0 +1,178 @@
+# Liveness proof for the out-of-band `email-oob` receiver, which only runs when
+# Slack is already broken and so cannot be proven by waiting. Proves egress,
+# STARTTLS and that the credential authenticates; sends no mail (no MAIL FROM).
+# Delivery itself is not proven. Fails the Job, so the existing JobFailed rule
+# alerts - to Slack, not email, deliberately (JobFailed is not in the email-oob
+# route's alertname regex).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-smtp-probe
+  namespace: monitoring
+data:
+  probe.py: |
+    # Liveness proof for the out-of-band mail path. Connects, STARTTLS, AUTH, QUIT.
+    # NO MAIL FROM, NO RCPT, NO DATA: no message is generated and nobody is emailed.
+    #
+    # EVERY VALUE IT USES COMES FROM WHAT ALERTMANAGER ITSELF SHIPS - the mounted
+    # secret and the mounted ConfigMap - so this cannot pass against a credential
+    # pair or a smarthost that alertmanager will never use.
+    #
+    # The credential is read from FILES and handed straight to smtplib. It is never
+    # printed, never put on a command line, and never appears in the Job's logs,
+    # which are readable by anyone with namespace access.
+    import re
+    import ssl
+    import smtplib
+    import sys
+
+    CONFIG = "/etc/alertmanager-config/alertmanager.yml"
+
+
+    def fatal(msg):
+        print("FAIL: %s" % msg, file=sys.stderr)
+        sys.exit(1)
+
+
+    def from_config(key):
+        """Read a scalar out of the shipped alertmanager config.
+
+        A regex rather than a YAML parse because this image has no yaml module and
+        adding one to read two strings is not worth the dependency. It FAILS CLOSED:
+        a value it cannot find is an error, never a default, so a config rewrite
+        that moves these keys stops the probe loudly instead of silently testing
+        something else.
+        """
+        try:
+            body = open(CONFIG).read()
+        except OSError as e:
+            fatal("cannot read %s: %s" % (CONFIG, e))
+        m = re.search(r"^\s*%s:\s*(\S+)\s*$" % re.escape(key), body, re.M)
+        if not m:
+            fatal("no %s in %s - the config changed shape and this probe would "
+                  "otherwise be testing a value it invented" % (key, CONFIG))
+        return m.group(1)
+
+
+    def read_file(path):
+        try:
+            return open(path).read().strip()
+        except OSError as e:
+            fatal("cannot read %s: %s" % (path, e))
+
+
+    smarthost = from_config("smarthost")
+    want_user = from_config("auth_username")
+    user = read_file("/etc/smtp/username")
+    password = read_file("/etc/smtp/password")
+
+    # THE ASSERTION THAT MAKES THE REST MEAN ANYTHING. alertmanager has no
+    # auth_username_file, so it sends the INLINE username from the config and only
+    # the password comes from the secret. If the secret's username has drifted from
+    # the config's, this probe would authenticate with a pair alertmanager never
+    # sends, and its green would be about nothing.
+    if user != want_user:
+        fatal("the mounted username is not the auth_username alertmanager sends; "
+              "this probe would be testing a credential pair that never ships")
+
+    if ":" not in smarthost:
+        fatal("smarthost %r has no port" % smarthost)
+    host, port_s = smarthost.rsplit(":", 1)
+    try:
+        port = int(port_s)
+    except ValueError:
+        fatal("smarthost %r has a non-numeric port" % smarthost)
+
+    print("probing %s as the configured user (values not printed)" % smarthost)
+    try:
+        conn = smtplib.SMTP(host, port, timeout=20)
+    except Exception as e:
+        fatal("could not reach the smarthost: %s: %s" % (type(e).__name__, e))
+    try:
+        conn.ehlo()
+        conn.starttls(context=ssl.create_default_context())
+        conn.ehlo()
+        conn.login(user, password)
+    except Exception as e:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        fatal("the out-of-band mail path did not authenticate: %s: %s"
+              % (type(e).__name__, e))
+    try:
+        conn.quit()
+    except Exception:
+        pass
+    print("OK: egress, STARTTLS and authentication all succeeded; no mail was sent")
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: alertmanager-smtp-probe
+  namespace: monitoring
+spec:
+  # Offset off :00; a revoked credential only matters when Slack next breaks.
+  schedule: "7,37 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      # 21600 = JobFailed's window in vmalert.yaml: delete a failed Job as the
+      # alert stops caring, never out from under a firing one.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 120
+      # One attempt: a retry cannot change the answer and only delays the alert.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: alertmanager-smtp-probe
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: probe
+              image: python:3.12.13-alpine@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["python3", "/etc/probe/probe.py"]
+              volumeMounts:
+                # The SAME secret alertmanager mounts, not a copy to rotate separately.
+                - name: smtp
+                  mountPath: /etc/smtp
+                  readOnly: true
+                # The SAME ConfigMap: alertmanager has no auth_username_file, so the
+                # username is inline there; probe.py asserts it matches the secret.
+                - name: config
+                  mountPath: /etc/alertmanager-config
+                  readOnly: true
+                - name: probe
+                  mountPath: /etc/probe
+                  readOnly: true
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+          volumes:
+            - name: smtp
+              secret:
+                secretName: alertmanager-smtp
+            - name: config
+              configMap:
+                name: alertmanager-config
+            - name: probe
+              configMap:
+                name: alertmanager-smtp-probe
+                defaultMode: 0555

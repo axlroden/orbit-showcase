@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: wg-hub-2-seal
+    namespace: wg-portal
+type: Opaque
+stringData:
+    NOVA_WG_SEAL_KEY_2: ENC[AES256_GCM,data:DEm9qax6CN/mVEmsJmp7I3XTHijdS6s=,iv:wcHURzfgLxMeuHk9bYIq8YIE9Vi2QU4aqCXqdO/Ar9c=,tag:ES+C2C0j8NrDX3PYRNqNOw==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSA3clNDeUVvQTZIUThZOUMw
+            VUpMUkRkb2w0OVRlc3FjbWptL2Y1OC9zMUdFCjZvV0hQZjVmQTdCNzIvOEJSdW9S
+            WXl2MUtTL0NXY2dPL1BUTWxQcWM2WGcKLS0tIHNsYm5YbnlBaGd0SHRVb0pqcUNS
+            Zm93dU5mZ0dKclVGMHI0QXBOZlIrWDQK2knAp3ucFFDv4Tcp2XAunwxOG9XlrEtr
+            S4uJUzl1PuK1P2vpE30b+uXz0/AOHZLs+zUFXis3mQ7hLCTgDh2Ryg==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:05Z"
+    mac: ENC[AES256_GCM,data:MJIBjYnXltqXbKoz8hwb9bXDI0gH83HeeKyEn2TM+LZZ3YhrNGKxIGsmjihsvIxNUVstxvgDqlBxJ/laP1jX9yl4i+PR19wtnCm7RE7DeEc/JcAgXwklHDCJgK5CBIK0Tp3JQPzgG5e2mKk2GrWJZBk7SP3CbTt0s59/7xhSJWQ=,iv:bgwlOSgWMZT9kOvf7ecK23gU1YEmmRY8loWBBaNku2w=,tag:R1vfWFaWCpt2INZzi9avgQ==,type:str]
+    version: 3.13.3

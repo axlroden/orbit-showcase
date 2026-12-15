@@ -1,0 +1,124 @@
+# Alerts when the pinned actions-runner image is older than 45 days: GitHub deprecates old runner
+# versions server-side on its own schedule. Separate from node-ips-drift-check on purpose (external
+# source, needs no Kubernetes API access, independent failure domain).
+# The threshold is age, not "is it latest", which would alert constantly; it is a proxy for the
+# broker refusing the version.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runner-version-watch
+  namespace: nova
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: runner-version-watch
+  namespace: nova
+spec:
+  # Daily is cheap (one unauthenticated API call per pin) and keeps detection lag small.
+  schedule: "30 4 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 matches JobFailed's window in infrastructure/controllers/monitoring/vmalert.yaml.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: runner-version-watch
+        spec:
+          serviceAccountName: runner-version-watch
+          automountServiceAccountToken: false
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: MAX_AGE_DAYS
+                  value: "45"
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  problems=0
+                  now="$(date -u +%s)"
+                  for f in /config/nova-release.yaml /config/orbit-release.yaml; do
+                    tag="$(grep -oE 'actions-runner:[0-9]+\.[0-9]+\.[0-9]+' "$f" | head -1 | cut -d: -f2)"
+                    if [ -z "$tag" ]; then
+                      echo "FATAL: could not find a pinned actions-runner tag in $f - the grep pattern or the file moved." >&2
+                      problems=$((problems+1))
+                      continue
+                    fi
+
+                    resp="$(curl -fsSL -H "Accept: application/vnd.github+json" \
+                      "https://api.github.com/repos/actions/runner/releases/tags/v${tag}")" \
+                      || { echo "FATAL: could not reach GitHub's release API for actions/runner v${tag} from $f - treating an unreachable check the same as a failing one, not as a pass." >&2; problems=$((problems+1)); continue; }
+
+                    published_at="$(echo "$resp" | jq -r '.published_at // empty')"
+                    if [ -z "$published_at" ]; then
+                      echo "FATAL: GitHub's API returned no published_at for actions/runner v${tag} ($f) - the tag may not exist upstream." >&2
+                      problems=$((problems+1))
+                      continue
+                    fi
+
+                    published_epoch="$(date -u -D "%Y-%m-%dT%H:%M:%SZ" -d "$published_at" +%s)"
+                    age_days="$(( (now - published_epoch) / 86400 ))"
+
+                    if [ "$age_days" -gt "$MAX_AGE_DAYS" ]; then
+                      echo "STALE: $f pins actions-runner v${tag}, released ${age_days} days ago (over ${MAX_AGE_DAYS}). GitHub deprecates old runner versions on its own schedule (v2.328.0 already was - #30/#31) - bump the pinned tag+digest before the broker starts refusing it." >&2
+                      problems=$((problems+1))
+                    else
+                      echo "$f: actions-runner v${tag}, ${age_days} days old, within the ${MAX_AGE_DAYS}-day margin"
+                    fi
+                  done
+
+                  if [ "$problems" -gt 0 ]; then
+                    echo "runner-version-watch: $problems problem(s) found" >&2
+                    exit 1
+                  fi
+                  echo "runner-version-watch: all pinned runner versions within the age margin"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                # One ConfigMap per repo's kustomization (see base/kustomization.yaml); subPath projects each key
+                # to the path the script expects.
+                - name: nova-release-pin
+                  mountPath: /config/nova-release.yaml
+                  subPath: nova-release.yaml
+                  readOnly: true
+                - name: orbit-release-pin
+                  mountPath: /config/orbit-release.yaml
+                  subPath: orbit-release.yaml
+                  readOnly: true
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: nova-release-pin
+              configMap:
+                name: nova-release-pin
+            - name: orbit-release-pin
+              configMap:
+                name: orbit-release-pin

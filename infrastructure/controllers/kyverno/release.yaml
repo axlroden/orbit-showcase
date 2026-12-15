@@ -1,0 +1,60 @@
+# Kyverno: admission policy engine and policy reports. See
+# docs/adr/0012-kyverno-for-admission-policy.md for why Kyverno and not the
+# built-in ValidatingAdmissionPolicy, and policies/README.md for the rollout.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kyverno
+  namespace: kyverno
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: kyverno
+    namespace: flux-system
+  values:
+    # No legacy kyverno.io policies exist on this cluster. Kyverno 1.20 does
+    # not run them; this skips the chart's lookup and its pre-upgrade hook Job.
+    upgrade:
+      acknowledgeLegacyPoliciesNotEnforced: true
+
+    config:
+      webhooks:
+        # The webhook never sees these namespaces, so a bad policy or a dead
+        # Kyverno cannot block the control plane, Flux, or Kyverno's own
+        # recovery. Background scans still report on them.
+        namespaceSelector:
+          matchExpressions:
+            - key: kubernetes.io/metadata.name
+              operator: NotIn
+              values: [kube-system, kyverno, flux-system]
+
+    features:
+      # Every webhook fails open. Enforce only ever stops what Kyverno could
+      # evaluate; an outage of the admission controller admits instead of
+      # blocking the cluster. The trade is written down in the ADR.
+      forceFailurePolicyIgnore:
+        enabled: true
+      # Waivers for the host-access policies, one object per namespace with
+      # its reason (policies/exceptions). Accepted from this namespace only,
+      # so a workload owner cannot waive their own policy.
+      policyExceptions:
+        enabled: true
+        namespace: kyverno
+
+    admissionController:
+      replicas: 2
+      container:
+        resources:
+          requests: {cpu: 100m, memory: 192Mi}
+          limits: {memory: 512Mi}
+    backgroundController:
+      # Only generate and mutate-existing rules use it; there are none.
+      enabled: false
+    cleanupController:
+      # No cleanup policies; Flux prunes and Kubernetes TTLs cover cleanup.
+      enabled: false
+    reportsController:
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {memory: 512Mi}

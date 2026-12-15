@@ -1,0 +1,30 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: require-pod-security-labels}
+policies: [../../namespaces/require-pod-security-labels.yaml]
+resources: [resources.yaml]
+results:
+- policy: require-pod-security-labels
+  resources: [good]
+  kind: Namespace
+  result: pass
+- policy: require-pod-security-labels
+  resources: [good-baseline]
+  kind: Namespace
+  result: pass
+- policy: require-pod-security-labels
+  resources: [kube-public]
+  kind: Namespace
+  result: skip
+- policy: require-pod-security-labels
+  resources: [bad-no-labels]
+  kind: Namespace
+  result: fail
+- policy: require-pod-security-labels
+  resources: [bad-other-labels]
+  kind: Namespace
+  result: fail
+- policy: require-pod-security-labels
+  resources: [bad-invalid-level]
+  kind: Namespace
+  result: fail

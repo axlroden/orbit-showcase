@@ -1,0 +1,116 @@
+# zitadel-setup: the ONLY thing that runs `zitadel init` and `zitadel setup` (database, schemas,
+# migrations, projections, first instance). The Deployment runs plain `zitadel start`, so several
+# replicas can serve while this runs once per image/config, as upstream recommends ("Update and
+# Scale ZITADEL": setup must run before the new `start` processes roll out).
+# Fixed name like nova-migrate: Flux force-recreates it when the image tag or the zitadel-env
+# ConfigMap name changes. No ttlSecondsAfterFinished: the Deployment's wait-for-setup gate reads
+# this Job, and Flux would re-create (and re-run) a deleted one anyway.
+# ORDERED, unlike nova-migrate: `zitadel start` does not refuse a database behind its binary, so
+# each zitadel pod waits in its wait-for-setup init container until this Job has completed for
+# the pod's own image and config. Old pods keep serving meanwhile (maxUnavailable 0).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: zitadel-setup
+  namespace: zitadel
+  annotations:
+    # Delete-and-recreate on an immutable-field apply failure, so this fixed-name Job re-runs on a change.
+    kustomize.toolkit.fluxcd.io/force: Enabled
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app: zitadel-setup
+    spec:
+      # OnFailure restarts in the same pod (same IP): a fresh pod's first DB dial can beat its IP into
+      # the NetworkPolicy allow ipsets, and a new pod per retry would re-enter that race.
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Idempotent; creates the database/grants on a fresh cluster. Needs the role's createdb
+        # (the unpublished zitadel-db-role.md).
+        - name: init
+          image: ghcr.io/zitadel/zitadel:v4.20.0
+          imagePullPolicy: IfNotPresent
+          args: [init]
+          envFrom:
+            - configMapRef:
+                name: zitadel-env
+            - secretRef:
+                name: zitadel-app
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 640Mi
+      containers:
+        - name: setup
+          image: ghcr.io/zitadel/zitadel:v4.20.0
+          imagePullPolicy: IfNotPresent
+          # Same flags start-from-init passed; InitProjections defaults to enabled, as before.
+          args: [setup, --masterkeyFromEnv, --tlsMode, external]
+          envFrom:
+            - configMapRef:
+                name: zitadel-env
+            - secretRef:
+                name: zitadel-app
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 640Mi
+---
+# Lets the zitadel pods' wait-for-setup init container read their own pod, this Job, and the
+# revision of their ReplicaSet and of the Deployment, nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: zitadel
+  namespace: zitadel
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zitadel-wait-for-setup
+  namespace: zitadel
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    resourceNames: [zitadel-setup]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [zitadel]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zitadel-wait-for-setup
+  namespace: zitadel
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: zitadel-wait-for-setup }
+subjects: [{ kind: ServiceAccount, name: zitadel, namespace: zitadel }]

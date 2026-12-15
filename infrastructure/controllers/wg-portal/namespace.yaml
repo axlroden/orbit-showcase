@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wg-portal
+  labels:
+    # manages kernel WireGuard interfaces via NET_ADMIN + hostNetwork.
+    pod-security.kubernetes.io/enforce: privileged

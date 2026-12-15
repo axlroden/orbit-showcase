@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: alertmanager-heartbeat
+    namespace: monitoring
+type: Opaque
+stringData:
+    ping-url: ENC[AES256_GCM,data:9e1PQZh14+tH6sd+Mw==,iv:0CWbUch3Q4LfUHeg4ZPpPQKuK85d99dzv5SDQBscdxA=,tag:sUziMb3IaOxanhi/tG/zkQ==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxTE9wVWh4dGM0c3d4Z2Rv
+            a2hUdVpsOXhMV3I4eTBDQm1aZG9BZE1kWHdZCkNvbFdEZTUxZ00zN2tCaW1JdlNp
+            eTl0VXladTVlTEpKYW54NEpNZVNja1UKLS0tIHllTnNqdkRkYlBVaEQwbzVrNnhy
+            U1hVM0ZQeXlVV1lteXpmVWxIOG8xdDQK4517jtYpYf5wsoQY2S17RLIZf3VR0JFq
+            UnrGige+3Qr9IPK72IcUWYxZIqpqzyeuYH37Qnx8W/TQyFBmh6lO0Q==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:hKAE9xii/oR/Ea1s05fsxN1y8/jjkki+qa5A9WyM5vhNyod2O41orxPgJW4FzlZfvwWgEVoTSMOWcM55oSVBG2rU20RlQSGzC63WREiwKjtpR/qKeD+cCYtkqY75anDhiHynRE8kDOuQStVOg9JRA3gj+ypYAxtwUXhvj6d+0bE=,iv:FhjSGXnq1NVRiCE3IXUnIN5CDvpCYXZShetZVhNpwik=,tag:h2Bol1/dTsqe89GFsZgcaQ==,type:str]
+    version: 3.13.3

@@ -1,0 +1,34 @@
+# One Flux Kustomization per app (each directory's ks.yaml). This parent
+# renders ONLY those ks.yaml files, so a render-breaking mistake in one app
+# fails that app and nothing else - the blast-radius argument that used to
+# justify splitting actions-runners, netbox-stack and orb-collector out into
+# clusters/prod now holds for every app, and those four live here too.
+#
+# A directory without a ks.yaml entry here is not deployed. Parked trees:
+#   freeradius - B0 has not shipped (freeradius's unpublished networkpolicy.yaml states
+#     the gate); rendered by CI via the unpublished kustomize-entrypoints check so it
+#     does not rot.
+#   meridian-dataplane-canary, btest - build inputs, not deployments.
+#
+# Retired (all 2026): docmost (wiki, replaced by outline), twenty (CRM, nova's
+# native CRM), plane (board decision), hello (phase-0 TLS gate), mail
+# (in-cluster postfix; netcup blocks outbound 587, the live path is the WG
+# relay hop). Final DB dumps are in B2 pg-dumps/final/.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../components/flux-defaults
+resources:
+  - tenancy/ks.yaml
+  - zitadel/ks.yaml
+  - renovate/ks.yaml
+  - actions-runners
+patches:
+  # zammad's post-install jobs outlive the 5m the component sets.
+  - target:
+      kind: Kustomization
+      name: zammad
+    patch: |-
+      - op: replace
+        path: /spec/timeout
+        value: 10m

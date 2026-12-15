@@ -1,0 +1,13 @@
+# The same chart sources and pins as infrastructure/sources, limited to the
+# charts the demo installs. tests/platform/demo-cluster compares every pin here with
+# production's, so the demo cannot quietly test a different chart version.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cert-manager.yaml
+  - cloudnative-pg.yaml
+  - containeroo.yaml
+  - grafana.yaml
+  - kube-state-metrics.yaml
+  - traefik.yaml
+  - victoria-metrics-single.yaml

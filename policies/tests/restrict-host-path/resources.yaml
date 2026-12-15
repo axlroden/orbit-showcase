@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good-emptydir
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+  - name: t
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-pod
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+  - name: h
+    hostPath:
+      path: /var/log
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-deployment
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      volumes:
+      - name: h
+        hostPath:
+          path: /var/log
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: exempt-monitoring
+  namespace: monitoring
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+  - name: h
+    hostPath:
+      path: /var/log
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-in-unlisted-namespace
+  namespace: apps
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+  - name: h
+    hostPath:
+      path: /var/log
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: exempt-local-path-storage
+  namespace: local-path-storage
+spec:
+  containers:
+  - name: helper
+    image: ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+  - name: data
+    hostPath:
+      path: /var/lib/local-path-provisioner

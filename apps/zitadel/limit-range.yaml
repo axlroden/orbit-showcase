@@ -1,0 +1,14 @@
+# Default ceiling for pods that set no limits. Memory only: a CPU cap just throttles.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: zitadel
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 64Mi
+      default:
+        memory: 512Mi

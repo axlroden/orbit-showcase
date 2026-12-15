@@ -1,0 +1,151 @@
+# Self-hosted Renovate. The hosted Mend app had never run on orbit, so this runs the
+# same renovate.json from the repo, as the `example-org-renovate` GitHub App. Keep the Mend app
+# enabled for orbit until this has opened its first PR; once both are proven, disable Mend for orbit
+# or every update is proposed twice.
+#
+# AUTH. Renovate needs an installation token (ghs_, valid 1h), not the app key. mint-token.js signs
+# a 9-minute RS256 app JWT with the private key and exchanges it for one, on every run. The token
+# lives in a shell variable for this one process: it is not written to disk or echoed.
+#
+# WHEN. 03:00 Copenhagen, inside renovate.json's `before 5am` window, which is what lets Renovate
+# create branches at all; a run outside it only refreshes the Dependency Dashboard.
+#
+# IMAGE. Pinned by digest. The kubernetes manager reads it like any other image pin, so Renovate
+# proposes bumps to it. It must stay current enough to read renovate.json: config:recommended,
+# minimumReleaseAge and managerFilePatterns do not exist in old releases.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: renovate-scripts
+  namespace: renovate
+data:
+  mint-token.js: |
+    // Prints a GitHub App installation token on stdout; nothing else goes to stdout.
+    const crypto = require("crypto");
+    const https = require("https");
+    const { APP_ID, INSTALLATION_ID, PRIVATE_KEY } = process.env;
+    for (const [k, v] of Object.entries({ APP_ID, INSTALLATION_ID, PRIVATE_KEY })) {
+      if (!v) { console.error(`mint-token: ${k} is empty`); process.exit(1); }
+    }
+    const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const now = Math.floor(Date.now() / 1000);
+    // iat is back-dated 60s for clock skew; GitHub caps exp at 10 minutes.
+    const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iat: now - 60, exp: now + 540, iss: String(APP_ID) })}`;
+    const sig = crypto.sign("RSA-SHA256", Buffer.from(unsigned), PRIVATE_KEY).toString("base64url");
+    // Least privilege: only the repos RENOVATE_REPOSITORIES lists (names, no owner) and only what
+    // Renovate uses - branches/commits, PRs, the Dependency Dashboard issue, workflow-file bumps,
+    // the renovate/stability-days commit status, reading CI checks, and vulnerability alerts.
+    // Every key must also be granted to the installation, or GitHub refuses the whole token.
+    const body = JSON.stringify({
+      repositories: ["orbit"],
+      permissions: {
+        contents: "write", pull_requests: "write", issues: "write", workflows: "write",
+        statuses: "write", checks: "read", vulnerability_alerts: "read", metadata: "read",
+      },
+    });
+    const req = https.request(
+      {
+        method: "POST",
+        host: "api.github.com",
+        path: `/app/installations/${INSTALLATION_ID}/access_tokens`,
+        headers: {
+          Authorization: `Bearer ${unsigned}.${sig}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "example-org-renovate",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+        },
+        timeout: 30000,
+      },
+      (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () => {
+          let j = {};
+          try { j = JSON.parse(body); } catch (e) {}
+          if (res.statusCode !== 201 || !j.token) {
+            console.error(`mint-token: GitHub answered ${res.statusCode}: ${j.message || "no token"}`);
+            process.exit(1);
+          }
+          process.stdout.write(j.token);
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", (e) => { console.error(`mint-token: ${e.message}`); process.exit(1); });
+    req.end(body);
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: renovate
+  namespace: renovate
+spec:
+  schedule: "0 3 * * *"
+  timeZone: Europe/Copenhagen
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Equals JobFailed's 21600s window in vmalert.yaml: delete a failed Job only once the alert stops caring.
+      ttlSecondsAfterFinished: 21600
+      backoffLimit: 1
+      activeDeadlineSeconds: 1500
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12021
+            runAsGroup: 12021
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: renovate
+              image: ghcr.io/renovatebot/renovate:44.199.2@sha256:0538f498be1b074e2434f8449cab7b2be30f8c0d0baf3b72814010f19db5bcfb
+              # args, not command: the image ENTRYPOINT (renovate-entrypoint.sh) stays in place.
+              args:
+                - bash
+                - -c
+                - |
+                  set -euo pipefail
+                  RENOVATE_TOKEN="$(node /scripts/mint-token.js)"
+                  export RENOVATE_TOKEN
+                  unset PRIVATE_KEY
+                  exec renovate
+              env:
+                - name: APP_ID
+                  valueFrom: { secretKeyRef: { name: renovate-github-app, key: APP_ID } }
+                - name: INSTALLATION_ID
+                  valueFrom: { secretKeyRef: { name: renovate-github-app, key: INSTALLATION_ID } }
+                - name: PRIVATE_KEY
+                  valueFrom: { secretKeyRef: { name: renovate-github-app, key: PRIVATE_KEY } }
+                - { name: HOME, value: /tmp }
+                - { name: RENOVATE_BASE_DIR, value: /tmp/renovate }
+                - { name: RENOVATE_PLATFORM, value: github }
+                # mint-token.js scopes the token to exactly these repos (names, no owner): keep them equal.
+                - { name: RENOVATE_REPOSITORIES, value: example-org/orbit }
+                # renovate.json is already in the repo; never open an onboarding PR, and fail
+                # loudly rather than run on defaults if it goes missing.
+                - { name: RENOVATE_ONBOARDING, value: "false" }
+                - { name: RENOVATE_REQUIRE_CONFIG, value: required }
+                - { name: RENOVATE_GIT_AUTHOR, value: "example-org-renovate[bot] <351052709+example-org-renovate[bot]@users.noreply.github.com>" }
+                - { name: LOG_LEVEL, value: info }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              resources:
+                requests: { cpu: 100m, memory: 512Mi }
+                limits: { memory: 2Gi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap: { name: renovate-scripts }
+            - name: tmp
+              emptyDir: { sizeLimit: 2Gi }

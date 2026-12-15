@@ -1,0 +1,30 @@
+# Public web endpoint for website-enabled buckets. Garage's s3_web (port 3902)
+# serves objects anonymously, matching the Host against .web.example.com ->
+# bucket name. Used for meridian install assets (netinstall squashfs, ISOs).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: garage-web
+  namespace: garage
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/private-key-size: "384"
+    cert-manager.io/private-key-rotation-policy: Always
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [meridian-assets.web.example.com]
+      secretName: garage-web-tls
+  rules:
+    - host: meridian-assets.web.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: garage
+                port:
+                  number: 3902

@@ -1,0 +1,2707 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmalert-rules
+  namespace: monitoring
+data:
+  rules.yml: |
+    groups:
+      - name: platform
+        rules:
+          - alert: Watchdog
+            # Dead man's switch: ALWAYS firing by design. Alertmanager routes
+            # it to the external heartbeat receiver (Better Stack heartbeat
+            # repeat_interval 5m). If this node dies, the whole alerting stack
+            # dies with it and the pings STOP - Better Stack then pages
+            # from outside the cluster. Silence is the signal.
+            expr: vector(1)
+            labels: { severity: none }
+            annotations: { summary: "Alerting pipeline heartbeat (always firing by design)" }
+          # /var is where every PVC on this cluster physically lives (local-path
+          # PVs are hostPath dirs under /var/mnt/local-path), so this is the
+          # alert that stands between us and a full VictoriaMetrics, Loki,
+          # garage or nova-demo-db volume. See the note where PVCAlmostFull was
+          # removed for why there is no per-PVC equivalent.
+          - alert: NodeDiskFilling
+            expr: (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var"} / node_filesystem_size_bytes{job="node-exporter",mountpoint="/var"}) < 0.15
+            for: 15m
+            labels: { severity: critical }
+            annotations: { summary: "Node {{ $labels.node }} /var below 15% free - this is the filesystem every PVC lives on" }
+          # job="node-exporter" is the CLUSTER's own nodes, and it is
+          # load-bearing: meridian boxes remote-write the SAME node_* metric
+          # names under job="node", so unqualified this rule also matched two
+          # gateways and reported them as "Node".
+          - alert: NodeMemoryPressure
+            expr: (node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"}) < 0.10
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "Node {{ $labels.node }} memory below 10% available" }
+          - alert: PodCrashLooping
+            # Two arms. The restart count alone self-resolves: once kubelet's
+            # backoff reaches its 5m cap a looping container restarts ~3 times
+            # per 15m, which is not > 3, so a loop that never ends went quiet.
+            # The waiting-reason arm holds for the whole loop; max_over_time
+            # bridges the seconds the container is Running between crashes.
+            # for: 10m must exceed that 5m window, or ONE crash (CrashLoopBackOff
+            # for the 10s first backoff, held 5m by the window) would fire.
+            # by (namespace, pod, container) so both arms are one alert.
+            expr: |
+              max by (namespace, pod, container) (max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m])) == 1
+              or
+              max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[15m])) > 3
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "{{ $labels.namespace }}/{{ $labels.pod }} crash-looping" }
+          - alert: MonitoringContainerOOMKilled
+            # vmsingle was OOMKilled at its 768Mi limit on 2026-11-03 and nothing
+            # said so: one OOM restarts in seconds, under PodCrashLooping's bar.
+            # A monitoring container at its memory limit is a capacity signal for
+            # the stack every other alert depends on. Warning, not critical: the
+            # rule can only be evaluated once VM is back, so it reports an OOM
+            # that has recovered; VM staying down stops the Watchdog heartbeat,
+            # which pages from outside. Held for the 1h the restart counts.
+            expr: |
+              max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace="monitoring",reason="OOMKilled"}) == 1
+              and on(namespace, pod, container)
+              max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace="monitoring"}[1h])) > 0
+            labels: { severity: warning }
+            annotations: { summary: "{{ $labels.namespace }}/{{ $labels.pod }} container {{ $labels.container }} was OOMKilled and restarted in the last hour - raise its memory limit before it loops" }
+          - alert: PodNotReady
+            # Stuck (Pending/Unknown) pods, and pods that are Running without
+            # being Ready. Failed pods are excluded: Job
+            # pods in phase=Failed are RETAINED HISTORY (failedJobsHistoryLimit)
+            # and would alert forever after a long-fixed failure - which is
+            # exactly what paged all night on the first builder run. Job
+            # failures alert via JobFailed below, time-bounded so it resolves.
+            #
+            # THE RULE COULD NOT SEE ITS OWN NAME. Pending and Unknown were the
+            # whole of it, so the classic not-ready pod - Running, accepted by
+            # the scheduler, failing its readiness probe and serving nothing -
+            # never fired. That is the shape a rolling deploy gets stuck in, and
+            # it is the one people expect an alert called PodNotReady to catch.
+            #
+            # kube_pod_status_ready is already scraped (measured: 133 pods, three
+            # conditions each), so this needed no new exporter and no new scrape.
+            #
+            # THE Running GUARD IS LOAD-BEARING AND IS THE SAME EXCLUSION THE
+            # COMMENT ABOVE ARGUES FOR. condition="true" is also 0 for a pod in
+            # Succeeded or Failed, so without it every retained Job pod in
+            # failed history would alert forever - which is precisely what paged
+            # all night on the first builder run. Running only, so that history
+            # stays excluded.
+            expr: |
+              (max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown"}) > 0)
+              or
+              (
+                max by (namespace, pod) (kube_pod_status_ready{condition="true"}) == 0
+                and
+                max by (namespace, pod) (kube_pod_status_phase{phase="Running"}) == 1
+              )
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "{{ $labels.namespace }}/{{ $labels.pod }} not ready 15m - stuck Pending/Unknown, or Running and failing its readiness probe" }
+          - alert: MonitoringDaemonSetNotFullyReady
+            # A DaemonSet in the monitoring namespace that is not at its full
+            # DESIRED count ready. This is the rule that watches the watchers'
+            # SHAPES: promtail-w4gwn sat Running-but-unready for 41h and its
+            # DaemonSet read 1/1/0/0 the whole time, which PodNotReady above
+            # DID see (measured 2026-09-02: the shipped expression's live
+            # result is exactly one series, monitoring/promtail-w4gwn) - but
+            # per-pod rules cannot say what a DaemonSet-level view says, that
+            # the workload is smaller than it is supposed to be.
+            #
+            # Scoped to the monitoring namespace because that is where the
+            # instrument lives: an unready monitoring DaemonSet is not a
+            # service outage, it is the observability going partially blind,
+            # and both states have page-worthy consequences but different
+            # owners. node-exporter and promtail are the members today.
+            #
+            # 15m, same reasoning as PodNotReady: a Flux-driven rolling
+            # update legitimately makes ready < desired for a couple of
+            # minutes (chart default maxUnavailable is 1), and an alert that
+            # fires on every rollout is muted within a week. Nothing normal
+            # keeps a DaemonSet short for 15 minutes.
+            expr: kube_daemonset_status_number_ready{namespace="monitoring"} < kube_daemonset_status_desired_number_scheduled{namespace="monitoring"}
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "monitoring/{{ $labels.daemonset }} has {{ $value }} ready of DESIRED for 15m - the monitoring workload is degraded, and anything this DaemonSet instruments is partly blind" }
+          - alert: PromtailDesiredBelowNodeCount
+            # The rule this whole incident is named for. the
+            # actions-runner taint landed on 2 of 3 nodes on 2026-08-14, and
+            # promtail's DESIRED quietly became 1 while the cluster had 3
+            # nodes. For 19 days: two thirds of every pod's logs never
+            # reached Loki, gateway-contact-check and
+            # zabbix-declaration-stale-check read that hole as FATAL silence,
+            # and NOTHING measured the coverage number itself. ready <
+            # desired (the rule above) could not see it: 1 pod, 1 desired,
+            # both healthy on the one untainted node - a perfectly green
+            # DaemonSet that was two thirds blind.
+            #
+            # DESIRED < node count is the only gauge of that shape, and it
+            # has to be compared against a live node count, not a constant:
+            # `count(kube_node_info)` (measured 2026-09-02: 3 series, one per
+            # node). A hardcoded 3 goes quiet the day the fleet grows.
+            #
+            # WHY PROMTAIL ONLY, AND NOT EVERY DaemonSet IN THE CLUSTER.
+            # A generic "desired < nodes" rule false-fires on any DaemonSet
+            # legitimately scoped to a subset of nodes (node selectors,
+            # per-role taints a workload is built around). Each such DS would
+            # need its own exemption and the rule becomes a maintained list.
+            # Promtail is the one workload whose contract is "logs from every
+            # node, no exceptions" - same reasoning that keeps
+            # MeridianCacheNotBuilding scoped to one CronJob: generalise when
+            # a second workload earns the contract, not before. traefik
+            # (fixed by PR #67) and node-exporter currently satisfy
+            # desired==nodes as a side effect, but their contract is not
+            # "every node", so they are not in this rule.
+            #
+            # for: 5m, and deliberately short. DESIRED moves only on taints,
+            # affinities and node membership - never on a rolling update - so
+            # there is no deploy window to ride out; 5m exists to absorb a
+            # kube-state-metrics scrape hiccup and the seconds a fresh node
+            # takes to schedule the pod. A taint like the one that caused
+            # ticket lands in one kubectl command and should page before the
+            # shift ends, not after a check goes FATAL on it.
+            #
+            # KNOWN BLINDNESS, STATED BECAUSE IT SHOULD NOT BE DISCOVERED:
+            # this expression inherits kube-state-metrics' liveness. If KSM
+            # dies, kube_node_info vanishes, scalar(count(...)) is empty, and
+            # this rule goes QUIET - the same silence that hid the original
+            # incident. KSM's own availability is the Watchdog/scrape
+            # coverage's job (ScrapeTargetDown), not this rule's; but if this
+            # rule is ever quiet while a check is FATAL about missing logs,
+            # look at kube-state-metrics first.
+            expr: kube_daemonset_status_desired_number_scheduled{namespace="monitoring",daemonset="promtail"} < scalar(count(kube_node_info))
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "promtail DESIRED={{ $value }} is below the node count - a taint or affinity change is excluding nodes from log shipping, and every Loki-backed check is partly blind (shape)" }
+          - alert: JobFailed
+            # Failed Jobs from the last 6h; auto-resolves after (retained
+            # failed jobs are history, not an ongoing condition).
+            #
+            # THE `on(namespace, job_name)` IS LOAD-BEARING AND WAS MISSING.
+            # kube-state-metrics adds a `reason` label to
+            # kube_job_status_failed ONLY when a Job has actually failed
+            # (reason=BackoffLimitExceeded / DeadlineExceeded / Evicted); a
+            # healthy Job carries the bare series with value 0.
+            # kube_job_created never has `reason`. An unqualified `and` matches
+            # on the FULL label set of both sides, so the moment the left side
+            # became true it also gained a label the right side could not have,
+            # the join produced nothing, and the alert went quiet. The rule
+            # could only match while the value was 0 - a check that fires
+            # exactly when there is nothing to report.
+            #
+            # Measured on production 2026-08-23, not reasoned about: the
+            # shipped expression returned 0 series while `kube_job_status_failed
+            # > 0` alone returned 4 genuinely failed Jobs (3x
+            # builder/meridian-cache, 1x nova-demo/nova-demo-keeper), and the
+            # same expression with `on(namespace, job_name)` returned 3 - the
+            # fourth correctly excluded as older than 6h. builder/meridian-cache
+            # had been failing every hour for 49h at that point with no alert,
+            # which is how a frozen meridian fleet stayed invisible.
+            expr: kube_job_status_failed > 0 and on(namespace, job_name) time() - kube_job_created < 21600
+            labels: { severity: warning }
+            annotations: { summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed" }
+          - alert: CronJobPersistentlyFailing
+            # The complement to JobFailed above, and the answer to the question
+            # JobFailed's 6h bound cannot answer: "is a CronJob's LATEST run
+            # currently failed", as opposed to "did a Job fail in the last 6h".
+            #
+            # WHY BOTH RULES EXIST, rather than widening JobFailed. JobFailed is
+            # time-bounded ON PURPOSE so it auto-resolves: a fresh failure pages
+            # fast, to Slack, and clears once it is retained history. That is
+            # right for a one-shot Job. But for a CronJob slower than 6h it means
+            # a failure that STAYS failed goes silent after six hours while the
+            # failed state persists until the next run - measured at ~20h for
+            # nova/secret-pairing-check (daily), and before that 49h for
+            # builder/meridian-cache (hourly), each with no alert for the bulk of
+            # the window. Removing the bound would trade away auto-resolution;
+            # adding this keeps both. The rule answers "failed in the last 6h",
+            # this one answers "latest run is still failed" - and nothing in the
+            # first rule's name marked that it could not answer the second.
+            #
+            # HOW IT DECIDES, without a time bound and without guessing runtime.
+            # last_successful_time is the completion time of the last SUCCESSFUL
+            # run; last_schedule_time is when the most recent run was scheduled.
+            # On a success the completion is at or after the schedule, so
+            # schedule > successful is false. On a failure last_successful stays
+            # at the prior success, so schedule > successful becomes true and
+            # STAYS true until a newer run succeeds - exactly "latest run failed,
+            # until the next success". The active == 0 guard drops a run still in
+            # flight (schedule advanced, success not yet recorded), so a
+            # long-running CronJob does not false-fire regardless of its runtime.
+            #
+            # Verified against production 2026-08-25, not reasoned about: this
+            # returned exactly one series cluster-wide, nova/secret-pairing-check,
+            # while the three healthy nova CronJobs (li-purge, pg-dump-offsite,
+            # backup-coverage-check) each had last_successful a few seconds after
+            # last_schedule and did not match. That few-seconds gap is why the
+            # comparison is on the timestamps directly and not a > 0 difference.
+            #
+            # A CronJob that has NEVER succeeded has no last_successful_time and
+            # does not match here - its first failure is JobFailed's to raise.
+            #
+            # A SUSPENDED CronJob IS EXCLUDED, and this exclusion is load-bearing
+            # rather than tidy-up. Everything above rests on "STAYS true until a
+            # newer run succeeds" - which assumes a newer run is coming. Suspend
+            # the CronJob and no run ever comes: last_schedule_time freezes at
+            # whatever it was, and if the final run before the suspension failed,
+            # schedule > successful is true FOR EVER with nothing able to clear
+            # it. The rule would then report a deliberately stopped job as a
+            # persistently failing one, permanently and unresolvably.
+            #
+            # Measured, not anticipated. gateway-contact-check and
+            # meridian-fleet-stuck-check were suspended in this same change
+            # (their whole subject fleet turned out to be lab - see each file for
+            # why), and at that moment both carried lastSuccessfulTime
+            # 2026-08-25 against a lastScheduleTime of 2026-09-02. Suspending
+            # them without this clause would have converted one red into two
+            # warnings that no future event could ever resolve.
+            #
+            # Suspension is a DECISION, and a decision does not need a warning
+            # attached to it: the reason a job is stopped belongs in the commit
+            # that stopped it, which is where it is. If a suspension should not
+            # have happened, the fix is to unsuspend - and the next run then
+            # answers this rule honestly again.
+            expr: |
+              (
+                (kube_cronjob_status_last_schedule_time > on(namespace, cronjob) kube_cronjob_status_last_successful_time)
+                and on(namespace, cronjob)
+                (kube_cronjob_status_active == 0)
+              )
+              unless on(namespace, cronjob) (kube_cronjob_spec_suspend == 1)
+            for: 1h
+            labels: { severity: warning }
+            annotations: { summary: "CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} latest run failed and has not succeeded since; JobFailed has already auto-resolved, this persists until the next successful run" }
+          - alert: OffsiteBackupOverdue
+            # FRESHNESS of the off-site backup jobs, as a critical of its
+            # own. CronJobPersistentlyFailing already covers them,
+            # but it is a warning shared with every other CronJob in the
+            # cluster, and it had been firing for zabbix-dump-offsite since
+            # 08-31 and pg-dump-offsite since 09-07 - chronic before the B2 cap
+            # of 09-14 made all three fail. A week of "no off-site backup
+            # anywhere" read as one more line in a channel that was already red.
+            #
+            # Success only: last_successful_time. last_schedule_time advances
+            # every night whether the run succeeds or not, which is how the
+            # garage job looked current on 09-21 with its last success on 09-14.
+            #
+            # The absent() arms make a vanished series fire: a job that never
+            # succeeded (KSM omits the metric), a renamed job, or a job deleted
+            # from the repo. Otherwise the rule would go quiet in exactly the
+            # cases it exists for. Suspension is NOT excluded, unlike
+            # CronJobPersistentlyFailing: a suspended off-site backup really is
+            # overdue.
+            #
+            # 36h matches CNPGBackupStale: one missed nightly run plus margin.
+            # A new off-site backup job has to be added to this list.
+            expr: |
+              (time() - kube_cronjob_status_last_successful_time{namespace="nova",cronjob="pg-dump-offsite"}) > 129600
+              or (time() - kube_cronjob_status_last_successful_time{namespace="garage",cronjob="offsite-backup"}) > 129600
+              or (time() - kube_cronjob_status_last_successful_time{namespace="zabbix",cronjob="zabbix-dump-offsite"}) > 129600
+              or (time() - kube_cronjob_status_last_successful_time{namespace="support",cronjob="zammad-dump-offsite"}) > 129600
+              or (time() - kube_cronjob_status_last_successful_time{namespace="netbox",cronjob="netbox-dump-offsite"}) > 129600
+              or (time() - kube_cronjob_status_last_successful_time{namespace="keep",cronjob="keep-dump-offsite"}) > 129600
+              or absent(kube_cronjob_status_last_successful_time{namespace="nova",cronjob="pg-dump-offsite"})
+              or absent(kube_cronjob_status_last_successful_time{namespace="garage",cronjob="offsite-backup"})
+              or absent(kube_cronjob_status_last_successful_time{namespace="zabbix",cronjob="zabbix-dump-offsite"})
+              or absent(kube_cronjob_status_last_successful_time{namespace="support",cronjob="zammad-dump-offsite"})
+              or absent(kube_cronjob_status_last_successful_time{namespace="netbox",cronjob="netbox-dump-offsite"})
+              or absent(kube_cronjob_status_last_successful_time{namespace="keep",cronjob="keep-dump-offsite"})
+            for: 15m
+            keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
+            labels: { severity: critical }
+            annotations: { summary: "Off-site backup {{ $labels.namespace }}/{{ $labels.cronjob }} has not SUCCEEDED in over 36h (or has no success on record)" }
+          # PVCAlmostFull was REMOVED here, deliberately, and not replaced.
+          #
+          # It read (kubelet_volume_stats_available_bytes /
+          # kubelet_volume_stats_capacity_bytes) < 0.15 and had never once been
+          # able to fire: that metric family has zero series on this cluster.
+          # Not "no PVC is above 85%" - the family does not exist.
+          #
+          # The cause is the storage class, not the scrape. Every one of the 20
+          # PVs here is a hostPath directory under /var/mnt/local-path (Rancher
+          # local-path-provisioner), and the kubelet's hostPath plugin exposes
+          # no volume metrics. Proven at the source rather than from doc lore:
+          # the kubelet's own /stats/summary reports volume stats for 27 of 31
+          # pods, and for every one of them it lists the secret, configmap and
+          # projected volumes while omitting the PVC-backed ones - garage-0
+          # reports `configmap` but neither `meta` nor `data`; loki-0 reports
+          # five volumes and not `storage`.
+          #
+          # And even with the metric, the alert would have been meaningless
+          # here: a hostPath PV enforces NO per-PVC capacity. All 20 share one
+          # filesystem, and a PVC can grow past its request until that
+          # filesystem is full. "85% of its capacity" describes a limit nothing
+          # implements.
+          #
+          # So the honest signal is the filesystem they all live on, which is
+          # NodeDiskFilling above - same 15% threshold, severity critical,
+          # covering /var. That alert can fire, and after the node-exporter
+          # scrape was moved to per-node discovery it covers every node instead
+          # of one arbitrary one.
+          #
+          # If this cluster ever moves to a storage class with real per-volume
+          # capacity (CSI, or `local` PVs, both of which the kubelet does
+          # report), a per-PVC rule becomes meaningful again and belongs here.
+          - alert: CertExpiringSoon
+            # CRITICAL, AND IT USED TO BE THE WARNING. This pair escalated
+            # BACKWARDS: ManagedCertRenewalStalled below is critical at 21 days
+            # and this was a warning at 14, so on a Traefik-served cert the
+            # critical arrived FIRST and the warning a week later. Verified on
+            # production rather than read off the thresholds - both rules report
+            # 40.8 days for the same certificates, by two different routes.
+            #
+            # A pair that pages critical and then downgrades to warning while
+            # the situation gets worse teaches people that the critical does not
+            # mean anything, which costs more than either rule is worth.
+            #
+            # Now it ascends: warning at 21 days when renewal should already
+            # have happened, critical at 14 when the certificate Traefik is
+            # actually serving is close enough to matter.
+            #
+            # max by (cn) IS THE RULE, NOT A TIDY-UP. The bare gauge does not
+            # mean "the cert Traefik serves"; it means "every cert Traefik has
+            # ever loaded". The series is keyed by serial, and Traefik never
+            # drops the old serial when cert-manager rotates a certificate, so
+            # each renewal leaves a SUPERSEDED series behind that keeps counting
+            # down to its own expiry and then fires this rule - forever, since
+            # nothing ever renews a serial that is no longer in use.
+            #
+            # Measured on production 2026-09-25, one Traefik pod: 21 CNs, 36
+            # series, 15 of them superseded. All 10 series firing this alert
+            # were superseded; NOT ONE live certificate was under 14 days. The
+            # served certs were confirmed on the wire - every host presented the
+            # current leaf, matching cert-manager's notAfter exactly, 37 to 88
+            # days out. The count climbs as renewals accumulate (8 the day
+            # before, 10 that day, with 5 more orphans sitting at 14-16 days
+            # about to cross), which is the signature of a leak, not of a fleet
+            # that is slowly running out of certificate.
+            #
+            # Taking the max per CN keeps the detection this rule is for. Traefik
+            # only exports certs it has actually loaded, so a genuine failure to
+            # pick up a renewal means the new serial is absent and the max IS the
+            # stale cert - it still fires. What disappears is only the case where
+            # a newer cert for the same CN is demonstrably loaded.
+            #
+            # STILL NOT COVERED, DELIBERATELY: a CN that is retired entirely
+            # keeps its last series with no newer one to mask it, and will fire
+            # once it ages past the threshold and never resolve (plane.example.com
+            # is in exactly that state today, 27 days out, no Ingress and no
+            # cert-manager Certificate). Only a Traefik restart clears those.
+            # That is a rarer and much louder-to-diagnose case than a routine
+            # renewal, and pinning it here would mean teaching this rule the set
+            # of live CNs, which the cert-manager metrics do not key by.
+            expr: (max by (cn) (traefik_tls_certs_not_after) - time()) / 86400 < 14
+            for: 1h
+            labels: { severity: critical }
+            annotations: { summary: "TLS cert {{ $labels.cn }} expires in <14d" }
+          # cert-manager-side coverage: catches renewal-pipeline failures for
+          # EVERY managed cert, including ones Traefik never serves (the fleet
+          # hotspot cert nova pushes to mikrotik boxes). LE certs live 90 days
+          # and renew at ~30 remaining, so <21d means at least a week of
+          # failed renewal attempts.
+          - alert: ManagedCertNotReady
+            expr: certmanager_certificate_ready_status{condition="False"} == 1
+            for: 2h
+            labels: { severity: warning }
+            annotations: { summary: "cert-manager cert {{ $labels.namespace }}/{{ $labels.name }} not Ready for 2h" }
+          - alert: ManagedCertRenewalStalled
+            # WARNING, as the EARLY half of the pair above. At 21 days a 90-day
+            # LE cert should have renewed a week ago, so this says the pipeline
+            # is broken while there is still three weeks of runway - a working
+            # hours problem, not a middle-of-the-night one.
+            #
+            # A GAP THAT IS CHOSEN, NOT OVERLOOKED: a cert-manager certificate
+            # that Traefik never serves - the fleet hotspot cert nova pushes to
+            # mikrotik boxes - gets this warning and never escalates, because
+            # CertExpiringSoon only sees what Traefik loaded. Closing it means a
+            # second cert-manager-side rule at a lower threshold. That is worth
+            # doing and is not being smuggled in here; what is NOT acceptable is
+            # leaving the inversion in place to preserve an accidental critical
+            # on a population this rule was never scoped to.
+            expr: (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400 < 21
+            for: 6h
+            labels: { severity: warning }
+            annotations: { summary: "cert-manager cert {{ $labels.namespace }}/{{ $labels.name }} expires in <21d - renewal is stalled" }
+          - alert: NodeClockNotSynchronising
+            # THE EARLY SIGNAL, and it is deliberately not the obvious metric.
+            #
+            # Why this alert exists: the netcup firewall ruleset pins NTP by
+            # ADDRESS, and the pool it pins is anycast, so those addresses can
+            # change under us without anything failing loudly. The clock then
+            # drifts for hours and finally surfaces as certificate and etcd
+            # errors, which look like anything but a time problem. The drift was
+            # accepted on condition that it becomes loud; this is that
+            # condition.
+            #
+            # WHY maxerror AND NOT offset. The instinct to prefer a magnitude
+            # over a binary is right, but offset is the wrong magnitude:
+            # node_timex_offset_seconds reports what the LAST SUCCESSFUL
+            # comparison with a time source found. When the time sources become
+            # unreachable there are no more comparisons, so offset does not grow
+            # - it goes quiet holding a small, stale value while the clock
+            # actually drifts. maxerror is the opposite: it is the kernel's
+            # estimated UPPER BOUND on error, incremented every second by the
+            # frequency tolerance and reset only by a successful poll. It
+            # measures how long it has been since anything disciplined the
+            # clock, which is the thing we want to know.
+            #
+            # THE THRESHOLD IS DERIVED, NOT PICKED. Healthy maxerror is a
+            # sawtooth: it climbs at the kernel's tolerance and drops to near
+            # zero on every successful poll, so its healthy ceiling is
+            # (poll interval x tolerance) and nothing more. Measured across all
+            # cluster nodes over 7 days on 2026-08-24 that ceiling was 1.02s,
+            # from a climb of 0.03 s/min and a poll about every 34 minutes.
+            # Re-derive it rather than trusting the number if the poll interval
+            # ever changes. 4s is about four times that ceiling, which no
+            # healthy node reaches, and is passed roughly two hours after the
+            # last successful poll - four missed polls, not a blip.
+            #
+            # AND IT IS WHY THE BINARY BELOW IS NOT ENOUGH. The kernel does not
+            # set its unsynchronised flag until maxerror passes 16s, which at
+            # the same tolerance is about nine hours after time sync stops. That
+            # alert is correct and far too late to be the only one.
+            #
+            # KNOWN GAP, CHOSEN RATHER THAN OVERLOOKED. Both of these read the
+            # KERNEL's timex state. On Talos the authority for time sync is
+            # machined, whose own view is `talosctl get timestatus`, and that is
+            # not exported as a metric anywhere - so this rule watches the
+            # kernel's belief about the clock and not Talos's. The two could in
+            # principle disagree, and if they ever do, the Talos side is the one
+            # to trust. The kernel flag is the only thing Prometheus can see
+            # today; exporting timestatus is what would close this properly.
+            #
+            # ABSENCE IS NOT COVERED HERE AND DOES NOT NEED TO BE. If a node's
+            # exporter stops answering, these series vanish and neither rule can
+            # fire - a clock alert that cannot fire is indistinguishable from a
+            # clock that is fine. ScrapeTargetDown covers exactly that and names
+            # the instance, so it reports WHICH node went quiet. Delegated to it
+            # deliberately rather than duplicated.
+            #
+            # job="node-exporter" is the cluster's own nodes. meridian boxes
+            # remote-write the same node_timex_* family under job="node" and are
+            # NOT covered by this rule; clock alerting for the gateway fleet is
+            # a separate question and not this card's.
+            expr: node_timex_maxerror_seconds{job="node-exporter"} > 4
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "node {{ $labels.node }} clock has not been disciplined by a time source recently - maxerror is climbing past its healthy ceiling, NTP is probably unreachable" }
+          - alert: NodeClockUnsynced
+            # THE HARD BACKSTOP: the kernel has given up and set its
+            # unsynchronised flag. By the arithmetic above this is roughly nine
+            # hours behind the rule above, so if this one ever fires WITHOUT its
+            # neighbour having fired first, the neighbour is broken and that is
+            # the more interesting fact.
+            expr: node_timex_sync_status{job="node-exporter"} == 0
+            for: 15m
+            labels: { severity: critical }
+            annotations: { summary: "node {{ $labels.node }} kernel clock is UNSYNCHRONISED - certificate and etcd failures follow" }
+          - alert: ScrapeTargetDown
+            # The instance is in the summary because job alone stopped being
+            # enough. node-exporter used to be a single Service target, so
+            # "scrape target node-exporter down" named the only one there was.
+            # With per-node discovery it is one target per node, and a single
+            # node's exporter dying - which was previously INVISIBLE, since the
+            # Service simply answered from another pod - now fires an alert that
+            # without the instance could not say which machine.
+            expr: up == 0
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "Scrape target {{ $labels.job }} ({{ $labels.instance }}) down" }
+          - alert: ScrapeTargetEmpty
+            # A target that answers and returns NOTHING. up is 1, so
+            # ScrapeTargetDown above cannot see this: up reports that the HTTP
+            # request succeeded, not that any metric arrived.
+            #
+            # THIS IS NOT HYPOTHETICAL AND THE ESTATE HAD NO RULE FOR IT.
+            # Measured 2026-08-23: both meridian boxes sat up=1 with
+            # scrape_samples_scraped=0 continuously from the moment their
+            # target appeared (zz-lab 21:18Z, vm900 21:39Z), 99 and 78 minutes
+            # with no rule in the estate able to report it.
+            #
+            # THE for: IS MEASURED, NOT PICKED. A bare samples==0 is common and
+            # would be unusable: 15 of 38 targets hit zero somewhere in 24h.
+            # Pairing it with up==1 is what makes it selective - in 12 of those
+            # 15 the zero coincides with a FAILED scrape (up==0), which
+            # ScrapeTargetDown already owns. Only three targets were ever
+            # healthy-and-empty in that window, and the longest run on the one
+            # that was not meridian (kube-state-metrics, 8 separate runs) was
+            # ONE MINUTE. 10m is ten times the observed worst legitimate case.
+            #
+            # WIDENED TO SEVEN DAYS BEFORE SHIPPING, because this rule has no
+            # job selector: it evaluates over every target in the cluster, and
+            # a fleet-wide threshold derived from a two-box investigation is
+            # the shape that bites later. Over 7d only THREE targets were ever
+            # healthy-and-empty at all - the two meridian boxes (single
+            # continuous runs of 103 and 101 minutes, ending when v0.2.9
+            # landed) and kube-state-metrics, whose worst run in the whole week
+            # was THREE MINUTES. So 10m keeps better than 3x headroom over the
+            # worst legitimate case in the estate, not just over one day of it.
+            #
+            # Stated so the next person can re-derive rather than trust it. The
+            # 7d sweep steps at 60s and merges gaps under 120s, which is why it
+            # reports kube-state-metrics as 5 runs of up to 3 minutes where the
+            # 24h sweep at 30s reported 8 runs of up to 1 minute: the coarser
+            # step MERGES adjacent blips into longer runs. The coarse reading is
+            # the conservative one and it is the number this for: is set from.
+            # Both sweeps are blind to runs shorter than their step, which
+            # biases observed legitimate runs SHORTER - the safe direction for
+            # choosing a floor. If a rollout of a large exporter ever produces a
+            # longer empty window, widen the for: and record the measurement,
+            # rather than dropping the rule.
+            expr: scrape_samples_scraped == 0 and up == 1
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "scrape target {{ $labels.job }} ({{ $labels.instance }}) answers but returns NO samples - up is 1, so ScrapeTargetDown cannot see this" }
+          - alert: CNPGBackupStale
+            # Per-INSTANCE metric: replicas legitimately report no backup (only
+            # the primary/backup-target takes them), so aggregate to the newest
+            # timestamp per CNPG cluster before comparing - otherwise every
+            # replica series fires forever (bit us on 2026-08-13 when nova-db
+            # scaled 1 -> 3: three days of false-critical while nightly backups
+            # were green the whole time).
+            # `max by (cluster)` only became meaningful when the scrape started
+            # setting a cluster label. Before that no series carried one, so
+            # every database aggregated into a single group with an empty key -
+            # one cluster's fresh backup would have hidden every other's
+            # staleness, and this annotation rendered "CNPG cluster  has no
+            # backup in >36h" with the name blank.
+            # EXCLUDES zabbix-db (ticket, 2026-09-10): that cluster has no
+            # native backup by design - only the nightly logical dump, which
+            # writes no CNPG metric - so without the matcher its frozen
+            # timestamp would fire this forever. Re-adding barman to
+            # zabbix-db.yaml means removing the matcher here.
+            # EXCLUDES netbox-db for the same reason (nova ADR A1, 2026-11-02):
+            # dump-only (netbox-dump-offsite), never had barman, so its series
+            # is 0 or frozen once the cnpg scrape covers the netbox namespace.
+            # And keep-db (keep-dump-offsite), the same shape.
+            # OffsiteBackupOverdue supervises the dumps instead.
+            expr: time() - max by (cluster) (cnpg_collector_last_available_backup_timestamp{cluster!~"zabbix-db|netbox-db|keep-db"}) > 129600
+            for: 30m
+            keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
+            labels: { severity: critical }
+            annotations: { summary: "CNPG cluster {{ $labels.cluster }} has no backup in >36h" }
+          - alert: CNPGBackupMetricsVanished
+            # THE INSTRUMENT CONTROL FOR THE RULE ABOVE, and the rule above is
+            # the one guarding the most expensive thing in the estate.
+            #
+            # CNPGBackupStale is a comparison against a metric, so it is only
+            # ever as wide as that metric's population: a cluster with NO series
+            # yields no result, no result is not a breach, and the alert is
+            # UNFIRABLE for that cluster - silently, for ever, however stale its
+            # backups get. That sentence is not new here; it is already written
+            # in infrastructure/configs/checks/backup-coverage.yaml and in
+            # the unpublished cnpg-scrape-coverage check, because it has already cost 53
+            # hours of unsupervised zabbix-db backups. What
+            # was missing is anything that SAYS SO AT RUNTIME.
+            #
+            # WHAT ALREADY COVERS PART OF IT, so this rule is not a fourth copy
+            # of an existing guard:
+            #
+            #   The unpublished cnpg-scrape-coverage check  a cluster CLAIMING off-site coverage
+            #                              must be in the cnpg scrape's namespace
+            #                              list and carry the `cluster` label.
+            #                              Static, over the RENDER - it catches
+            #                              a database added without a scrape.
+            #   ScrapeTargetDown           the exporter is up == 0.
+            #   ScrapeTargetEmpty          the exporter answers with 0 samples.
+            #
+            # None of the three can see a cluster that IS scraped, IS returning
+            # samples, and has simply stopped emitting THIS metric family. CNPG
+            # exports cnpg_collector_last_available_backup_timestamp only while
+            # the Cluster has a working `backup:` stanza, so deleting that
+            # stanza - or breaking the barman credential it names - stops the
+            # backups AND removes the only series that could report it, while
+            # every check above stays green. That is the failure this covers.
+            #
+            # SAME IDIOM AS ProbeTargetVanished, deliberately: the left side is
+            # every cluster seen in the last 6h, the right side is the ones
+            # reporting now, `unless` leaves the ones that STOPPED. A cluster
+            # that was never scraped is in neither set - that is the static
+            # guard's job, and it has it.
+            #
+            # BY (cluster), NOT BY (pod), and that is what makes it quiet enough
+            # to keep. ProbeTargetVanished's own comment records that this shape
+            # run per-instance reports rotated CNPG pod IPs as vanished targets;
+            # grouping by cluster is immune, because a pod rotation leaves the
+            # other instances reporting. It fires only when a whole cluster goes
+            # dark, which is exactly the scope CNPGBackupStale's `max by
+            # (cluster)` speaks in.
+            #
+            # `for: 30m` rides out a rolling restart and a node reboot. The
+            # scrape is every 30s, so the right side empties within ~5m of the
+            # last sample and the delay is the margin, not the detection.
+            #
+            # A CLUSTER RETIRED ON PURPOSE FIRES THIS FOR 6h AND THEN CLEARS.
+            # Same trade ProbeTargetVanished takes and for the same reason: a
+            # deliberate removal is loud once, a silent one is what this exists
+            # to prevent.
+            expr: |
+              count by (cluster) (last_over_time(cnpg_collector_last_available_backup_timestamp[6h]))
+              unless
+              count by (cluster) (cnpg_collector_last_available_backup_timestamp)
+            for: 30m
+            labels: { severity: critical }
+            annotations: { summary: "CNPG cluster {{ $labels.cluster }} has STOPPED reporting a backup timestamp - CNPGBackupStale compares against that metric, so with no series it cannot fire and this database's backups are now UNSUPERVISED rather than healthy. Check the cnpg scrape target on 9187 and the Cluster's backup: stanza." }
+          - alert: CNPGWALArchiveFailing
+            # Fires FAST - before the 36h CNPGBackupStale rule. If WAL archiving
+            # breaks, PITR recoverability is already lost even though the last
+            # base backup still looks fresh; and un-archived WAL piles up on
+            # the PG data volume. CNPG surfaces pg_stat_archiver: a failed archive
+            # more recent than the last success = archiving is currently broken.
+            # (metric family: cnpg_pg_stat_archiver_*; per-instance.)
+            #
+            # The summary names the cluster rather than hardcoding "nova-db":
+            # this rule now covers every CNPG database, and a zabbix-db failure
+            # reported under nova's name is worse than no alert, because it
+            # sends whoever is paged to the wrong database.
+            #
+            # Does not name the destination either: nova-db's barman target is
+            # B2, and since ticket zabbix-db has no barman target at all, so
+            # any destination named here would be wrong for one of them.
+            #
+            # EXCLUDES zabbix-db (ticket, 2026-09-10): archiving is
+            # unconfigured there by design, and pg_stat_archiver's frozen
+            # last_failed_time would otherwise read as "currently broken"
+            # forever (the matcher is on both sides so the element-wise
+            # comparison keeps its semantics). Re-adding barman to
+            # zabbix-db.yaml means removing both matchers here.
+            expr: cnpg_pg_stat_archiver_last_failed_time{cluster!="zabbix-db"} > cnpg_pg_stat_archiver_last_archived_time{cluster!="zabbix-db"}
+            for: 10m
+            keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
+            labels: { severity: critical }
+            annotations: { summary: "CNPG cluster {{ $labels.cluster }}: WAL archiving is failing" }
+          - alert: WireGuardPeerStale
+            # A gateway/relay tunnel has gone silent. SOURCE (O3 prep): the
+            # wg-hub-agent job (:9586 on the hub node), which reads the KERNEL and exports
+            # wg-portal's series names; wg-portal's own exporter (job wg-portal) no longer
+            # feeds this rule. An active WG peer rehandshakes ~every 2min, so >10m with no
+            # handshake means the tunnel is down (gateway offline / WAN dropped / hub churn).
+            # Excludes never-connected peers, and lab/test hotels (nova publishes their tunnel
+            # IPs as nova_gateway_lab on its /metrics - those boxes come and go by design, so
+            # a stale handshake is expected, not an incident). The join matches the
+            # `addresses` label (10.15.0.9/32, the peer's address from nova's desired set)
+            # against nova's bare wg_ip with the /32 re-added.
+            #
+            # TWO ARMS, because the kernel forgets. The kernel resets every peer's
+            # handshake to ZERO when wg0 is recreated (wg-portal restart, node reboot, the
+            # hub move itself), and the agent exports no last_handshake series for a zero
+            # handshake. Arm 1 (stale handshake) therefore cannot see a gateway that is down
+            # across a recreate. Arm 2 covers it: wireguard_peer_up == 0, no handshake series
+            # for that key, and it was up at some point in the last 7 days. A peer that never
+            # connected has never been up, so it stays out (blind spot 2). After a recreate a
+            # peer that reconnects within the rule's 5m `for:` does not fire; one slower does.
+            # Arm 2 fires 5m after the recreate (up is 0 from that moment), not after 10m, so
+            # the summary's "no handshake >10m" is loose for it. Two edges, so nobody reads
+            # arm 2 as a guarantee: (1) a gateway already down for more than 7d when wg0 is
+            # recreated is outside the lookback; (2) the wireguard_* series of this job only
+            # exist from the day the drop was removed (O3 prep), so a peer sitting
+            # at a zero handshake on that day (10.15.0.9, .10, .11, .31 on 2026-11-04, all
+            # also 0 in wg-portal) is outside arm 2 until it has been up once. Nothing alerted
+            # for those before either.
+            # A peer the agent does not know (nova's desired set lacks it) has
+            # addresses="", so the lab join cannot exclude it; the summary falls back to id.
+            #
+            # TWO BLIND SPOTS, MEASURED 2026-08-19. Written down because both
+            # are invisible from the expression and one of them has been
+            # firing for two days.
+            #
+            # 1. A DELETED PEER CAN ALERT FOREVER (wg-portal's exporter; the agent source
+            #    closes it, because the agent reads the kernel and a deleted peer is gone from
+            #    it). The original text, kept for the record: wg-portal keeps exporting
+            #    last_handshake for a peer it no longer holds, with the value
+            #    FROZEN at its final handshake - so time() - ts grows without
+            #    bound and the alert is permanent by construction. Confirmed:
+            #    e2e-test-staff-DELETE-AT-CLOSEOUT was absent from wg-portal's
+            #    API on both interfaces and absent from `wg show wg1`, while
+            #    its series was still being emitted on :8787.
+            #
+            #    This expression CANNOT fix it, and that is not for want of
+            #    trying. wg-portal presents a deleted peer and a genuinely
+            #    down peer identically - same series, same label set, same
+            #    up=0, same frozen value, both scraped fresh - so no PromQL
+            #    over these metrics can separate them. The discriminator
+            #    exists only in the kernel: a down peer is still configured on
+            #    the interface, a deleted one is not. Nothing exports that
+            #    today. Exporting live peer presence and requiring it here is
+            #    the real fix; a bounded upper window (alert only if stale
+            #    < N days) is NOT - it just converts permanently-firing into
+            #    permanently-silent past N, and would have hidden a peer that
+            #    had been genuinely down for 34 days.
+            #
+            # 2. A PEER THAT NEVER CONNECTS CAN NEVER ALERT. The ts > 0 test
+            #    above excludes never-connected peers on purpose (a peer that
+            #    has never handshaken has no meaningful staleness), but the
+            #    consequence is that a peer provisioned and never brought up
+            #    is invisible to this check for its entire life. That is a
+            #    monitoring gap wearing an exclusion as a disguise, and anyone
+            #    reading a quiet dashboard should know it does not mean every
+            #    peer is healthy. (The example previously named here,
+            #    maintainer-admin on 10.16.0.2, is no longer exported at all and was
+            #    on wg1, so it is doubly out of scope after item 3 below. No
+            #    wg0 peer is in that state as of 2026-08-23.)
+            #
+            # 3. THIS RULE WATCHES THE GATEWAY INTERFACES ONLY (wg0, and wg2 since hub 2),
+            #    AND THAT LEAVES wg1 AND wg3 UNCOVERED BY
+            #    DELIBERATE CHOICE. Recorded as a decision rather than left as
+            #    a silence, because the next reader has to be able to tell a
+            #    chosen gap from an overlooked one.
+            #
+            #    The rule's purpose is GATEWAY liveness, and its exclusion is
+            #    built from nova_gateway_lab - nova's inventory of gateways.
+            #    wg1 is the admin tunnel: its peers are staff and admin VMs
+            #    that nova has no concept of and never will, so they can never
+            #    appear in that exclusion. Before the scope was added, this
+            #    rule had been firing on observatory-vm - an admin VM idle for
+            #    38 days, which is not an incident - and it could not clear,
+            #    because the only mechanism that could have excluded it is
+            #    structurally unable to reach it. An alert that cannot clear is
+            #    one people learn to ignore, which costs the alert its meaning
+            #    on the tunnel it IS supposed to watch.
+            #
+            #    Widening the exclusion was considered and rejected: it would
+            #    mean teaching a gateway-shaped mechanism about a population
+            #    nova does not model. If admin-tunnel staleness is ever wanted,
+            #    it is a SEPARATE rule with its own threshold and severity -
+            #    "idle" means something different on a staff laptop than on a
+            #    hotel gateway - not a widening of this one.
+            #
+            # 4. TWO HUBS: the rule watches the gateway interface of EVERY active hub, wg0 (hub 1)
+            #    and wg2 (hub 2). A gateway holds ONE key and a peer on each hub, so the same `id` appears on
+            #    both interfaces: every join on id therefore also joins on interface, or a gateway that is
+            #    down on one hub would be hidden by its live peer on the other (arm 2's `unless`) and arm
+            #    2's 7d memory would mix the two tunnels. The lab exclusion joins on the nova address of the
+            #    FIRST hub; a lab gateway's hub 2 address is excluded only once nova publishes it.
+            expr: |
+              (
+                (
+                  (time() - wireguard_peer_last_handshake_seconds{interface=~"wg0|wg2",job="wg-hub-agent"} > 600)
+                  and (wireguard_peer_last_handshake_seconds{interface=~"wg0|wg2",job="wg-hub-agent"} > 0)
+                )
+                or
+                (
+                  (
+                    wireguard_peer_up{interface=~"wg0|wg2",job="wg-hub-agent"} == 0
+                    and on(id, interface) max_over_time(wireguard_peer_up{interface=~"wg0|wg2",job="wg-hub-agent"}[7d]) == 1
+                  )
+                  unless on(id, interface) wireguard_peer_last_handshake_seconds{interface=~"wg0|wg2",job="wg-hub-agent"}
+                )
+              )
+              unless on(addresses)
+              label_replace(nova_gateway_lab, "addresses", "$1/32", "wg_ip", "(.+)")
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "WireGuard peer {{ if $labels.addresses }}{{ $labels.addresses }}{{ else }}{{ $labels.id }}{{ end }} on {{ $labels.interface }} no handshake >10m" }
+          - alert: NovaHealthzDown
+            # nova-api /healthz not returning 2xx (blackbox-http probe): the
+            # admin/portal HTTP API - a hard down is user-facing. It does NOT
+            # cover RADIUS: that is nova-radius, its own Deployment behind
+            # 10.15.0.1, watched by GuestAuthPathUnavailable.
+            expr: probe_success{instance="http://nova-api.nova.svc.cluster.local/healthz"} == 0
+            for: 3m
+            labels: { severity: critical }
+            annotations: { summary: "nova-api /healthz down" }
+          - alert: RuckusVszUnreachable
+            # the vSZ was dark to the cluster for 11h and nothing watched. The vSZ drops packets from
+            # a source not on its allowlist, so a blocked node shows as a probe timeout, not a refusal. The
+            # job is blackbox-vsz, outside ProbeTargetVanished's blackbox-http.* scope, so the Absent rule
+            # below covers a removed target.
+            expr: probe_success{job="blackbox-vsz"} == 0
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "Ruckus vSZ {{ $labels.instance }} does not answer from the blackbox-exporter's node for 5m - the controller is down, or that node is not on the netcup allowlist (nova WiFi polling on other nodes may still work); check the controller, then the allowlist for the node IPs" }
+          - alert: RuckusVszProbeAbsent
+            expr: absent(probe_success{job="blackbox-vsz"})
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "the vSZ reachability probe has no data - RuckusVszUnreachable cannot fire, so the vSZ state is UNKNOWN" }
+          - alert: BeaconPortalDown
+            # beacon captive portal not answering 2xx (blackbox-http probe).
+            expr: probe_success{instance="http://beacon.beacon.svc.cluster.local/"} == 0
+            for: 3m
+            labels: { severity: critical }
+            annotations: { summary: "beacon portal HTTP down" }
+          - alert: GlitchTipIngestBlocked
+            # ERROR REPORTING IS BEING DROPPED AT THE DOOR, and this is the only
+            # thing that would say so. glitchtip.example.com serves two
+            # surfaces: an ops UI behind an IP allowlist, and an ingest path
+            # that must stay open to everyone - browser SDKs on guest devices
+            # send from hotel networks, and nova/comet/beacon hold DSNs naming
+            # the public hostname, so their events leave the cluster and return
+            # through Traefik with a pod address in neither allowed range.
+            #
+            # The probe runs from inside the cluster, i.e. from OUTSIDE the
+            # allowlist, and expects 405 - GlitchTip's own answer to a GET on a
+            # POST-only ingest endpoint. 405 proves the application answered.
+            # Anything else means the request did not reach it, and the usual
+            # cause is an allowlist that has spread from the UI router to the
+            # ingest one.
+            #
+            # Severity critical because the failure mode is SILENCE: events stop
+            # arriving and every dashboard stays green, so nothing else in this
+            # estate would ever raise it.
+            expr: probe_success{instance="https://glitchtip.example.com/api/1/envelope/"} == 0
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "GlitchTip ingest is not answering from an in-cluster address - error reporting from every SDK in the fleet is being dropped and nothing else would report it" }
+          - alert: GlitchTipUINotRestricted
+            # The other direction: a probe that a CONTROL IS STILL APPLIED. From
+            # a pod address the ops UI must be refused (403) by Traefik's
+            # internal-allow middleware. If that annotation is removed, the
+            # console is open to the internet again with everything else green.
+            #
+            # It cannot distinguish "the allowlist is gone" from "the site is
+            # down", and says so rather than implying otherwise - both want a
+            # human, and the ingest alert above disambiguates: if that one is
+            # also firing, the service is down; if it is not, the control is.
+            expr: probe_success{instance="https://glitchtip.example.com/"} == 0
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "GlitchTip's UI did not answer 403 from an in-cluster address - either the internal-allow middleware is off (the console is public) or the site is down; GlitchTipIngestBlocked firing alongside means the latter" }
+
+          - alert: LICollectorStrangerDatagrams
+            # SOMETHING THAT IS NOT AN ENROLLED GATEWAY IS SENDING TO THE
+            # LAWFUL-INTERCEPT COLLECTOR. The collector is reachable only over
+            # the management tunnel and only enrolled sources route, so the
+            # expected value of this counter is EXACTLY ZERO - which is why any
+            # increase fires rather than a threshold being tuned.
+            #
+            # Two causes, and the alert deliberately does not guess between
+            # them: a gateway exporting from an address nova does not have
+            # enrolled (a misconfiguration, and its records are being dropped),
+            # or somebody probing the port. The collector's own log carries the
+            # SOURCE ADDRESS, the count and the first/last timestamps - the
+            # metric does not, because the source is chosen by whoever sent it
+            # and an attacker-chosen label is a series explosion.
+            #
+            # No `for:`. The window is inside increase(); a counter whose
+            # expected value is zero needs no confirmation period, and the
+            # events that matter most are the ones that happen once.
+            #
+            # WHAT THIS CANNOT SEE, said rather than implied: if the collector's
+            # metrics endpoint is never scraped there is no series and `> 0` is
+            # silence. ScrapeTargetDown covers the target going down; it does
+            # not cover the job being removed from the scrape config.
+            expr: increase(nova_li_stranger_datagrams_total[30m]) > 0
+            labels: { severity: warning }
+            annotations: { summary: "li-collector dropped {{ $value | printf \"%.0f\" }} datagram(s) from a source that is not an enrolled gateway in the last 30m - either a gateway is exporting from an unenrolled address (its records are being dropped) or someone is probing 2055; the collector's log names the source" }
+          - alert: LICollectorAmbiguousExporterAddress
+            # TWO HOTELS CLAIM ONE EXPORTER ADDRESS. This is a REGISTRY THAT
+            # DISAGREES WITH ITSELF - data hygiene, not an attribution failure.
+            #
+            # IT WAS AN ATTRIBUTION FAILURE WHEN THIS ALERT WAS WRITTEN, and the
+            # text here said so: the routing query carried no `enabled`
+            # predicate, so it read a set where the address was not unique and
+            # the router's map kept whichever row arrived last. That is fixed.
+            # LIRoutes now carries `AND g.enabled AND g.retired_at IS NULL`, and
+            # the partial index `UNIQUE (wg_ip) WHERE enabled AND wg_ip IS NOT
+            # NULL` makes the address unique across everything it then reads.
+            # Which hotel a record is filed under is decidable again.
+            #
+            # SO WHY REPORT IT AT ALL. Because the duplicate is still THERE, and
+            # the invariant that makes it harmless is one edit deep: re-enable
+            # the retired row and two enabled rows collide, which the index now
+            # refuses - loudly, on a write, instead of silently, on a read.
+            # Observed 2026-08-24: 10.15.0.2 held by a live lab gateway in one
+            # hotel and a retired, never-seen row in another, the retirement
+            # having been written into a comment in wireguard-peers.yaml and
+            # never executed. Nothing was misfiled; the registry was just wrong.
+            #
+            # warning, not critical, AND THE DOWNGRADE IS THE POINT OF THIS
+            # EDIT. A critical says a human must look now. Nothing is being
+            # misattributed, nothing is being lost, and the repair is a database
+            # row - so paging on it spends the one thing a critical has, which
+            # is that people believe it.
+            #
+            # THE DOWNGRADE RESTS ON TWO INVARIANTS THIS FILE CANNOT SEE, one in
+            # a migration and one in a query. Both are pinned by
+            # TestLIRouteAddressIsUnambiguous in nova
+            # (internal/store/li_route_uniqueness_test.go), which fails if
+            # either is relaxed. If that test is ever deleted, this severity is
+            # a claim nobody is checking.
+            #
+            # The DETECTOR stays broad - it counts rows in any state - because
+            # narrowing it to routable rows would make its answer the empty set
+            # by schema and a permanent zero reads as good news.
+            #
+            # for: 15m covers an operator mid-edit. It cannot mask a normal
+            # gateway swap WITHIN a hotel - that case is not reported at all,
+            # because whichever row wins the records land on the same hotel.
+            expr: nova_li_ambiguous_exporter_addresses > 0
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "{{ $value | printf \"%.0f\" }} exporter address(es) are claimed by gateway rows in MORE THAN ONE hotel - the registry disagrees with itself. Archiving and attribution are UNAFFECTED (the collector routes only enabled, unretired rows, which are unique by index); the risk is that re-enabling the stale row turns this into a write conflict. Retire or re-address the duplicate; the li-collector log names the addresses" }
+          - alert: LICollectorAmbiguityCheckBlind
+            # The detector above did not RUN on the last refresh.
+            #
+            # Its own series exists for the reason meridian ships
+            # wan_route_read_ok next to the route metrics: a check that cannot
+            # tell "I looked and found none" from "I could not look" reports
+            # its own failure as good news. Zero ambiguous addresses is the
+            # expected value, so without this the healthy state and the blind
+            # state are the same number on the same graph.
+            #
+            # warning, not critical: the collector is still routing and still
+            # archiving - the refresh deliberately does not fail on this read -
+            # so what is lost is the detector, not the data.
+            expr: nova_li_ambiguity_check_ran == 0
+            for: 30m
+            labels: { severity: warning }
+            annotations: { summary: "li-collector could not check for duplicate exporter addresses on its last refresh - nova_li_ambiguous_exporter_addresses is stale, so a zero there currently means nothing" }
+          - alert: HomeLabHostDown
+            # The home PVE host is not serving. It runs the lab fleet (meridian
+            # vm900, the CHR, the vSZ rig) and the almanac site, so when it is
+            # down a slice of our testing capability is down with it.
+            #
+            # WHY THIS IS NOT A PING. On 2026-08-23 that host hung half-booted
+            # after a kernel-pin reboot: the kernel was up and answering ICMP
+            # from off-site at ~200ms while sshd and the PVE web UI on 8006 were
+            # both dead and every guest was gone. Ping said healthy for over an
+            # hour. ICMP proves a network stack replied, and a network stack is
+            # the FIRST thing to come up and the LAST thing to die - which is
+            # exactly why it is the worst available liveness signal for a host
+            # whose value is the services it runs. the maintainer independently hit the
+            # mirror image the same day: a source-specific block on :22 while
+            # ICMP, 3128 and 8006 were all fine. Both directions say monitor a
+            # SERVICE, not a reachability proxy.
+            #
+            # WHY NOT PROBE 8006 DIRECTLY, which is the obvious answer. The host
+            # is 10.10.10.10 on a home LAN behind NAT and this cluster has no
+            # route to it: every wg0 peer is a /32 tunnel address, so not even
+            # the home CGMax peer (10.15.0.5) carries the home subnet. Verified
+            # rather than assumed - a probe pod could not open 8006 or 22, and
+            # 10.10.10.0/24 appears in no route or AllowedIPs anywhere in this
+            # repo. Reaching 8006 would mean widening a peer's AllowedIPs to
+            # carry the home LAN into the cluster, which is a live change to the
+            # network boundary and not something monitoring should buy quietly.
+            # That option is written up on the card for whoever owns the OOB
+            # work; this rule is what is honestly available today.
+            #
+            # WHAT IT ACTUALLY ASSERTS: Forgejo, served from tower - VM 907 on
+            # that PVE host - answered an HTTP request from off-site. That is a
+            # real service response and a half-booted host cannot produce it,
+            # because a half-booted host runs no guests. It is a PROXY, and the
+            # proxy is honest about what it substitutes: it can go red while the
+            # host is fine (Forgejo or the tunnel broke by itself) - a false
+            # alarm, cheap. What it will not do is go GREEN while the host is
+            # dead, which is the failure ping has and the only one that matters.
+            #
+            # THIS PROBE HAS ALREADY BEEN BLIND ONCE, which is why the target is
+            # what it is. It was almanac.example.org expecting a 401, and on
+            # 2026-09-25 both of that module's written couplings had fired at
+            # the same time: the basic auth was gone (the site answers 200, so
+            # the probe was red against a healthy host) AND almanac was no
+            # longer served from the home host at all - the host listens on 8006
+            # only, runs no web server, has cloudflared inactive, and the
+            # hostname resolves to Cloudflare. Meanwhile the host was up 17 days
+            # with four of its five VMs running. The rule was red for the wrong
+            # reason and one tidy-up away from being green for the wrong reason.
+            #
+            # IF YOU ARE HERE BECAUSE THIS FIRED, check the same class of thing
+            # before blaming the host: is git.example.org still Forgejo on tower?
+            # If it has been retired or repointed, this rule is red about a
+            # healthy host and the probe must MOVE, not be silenced - and if it
+            # were repointed somewhere off the host it would go quiet and stay
+            # quiet while the host was dead, which is worse. Forgejo is a better
+            # bet than almanac was, because tower is the home host's reason to
+            # exist rather than a legacy endpoint already duplicated in this
+            # cluster, but it is still a guest standing in for its host.
+            #
+            # 15m before firing: this is a lab host on a domestic connection, so
+            # a brief blip is not an incident, and the failure it exists to
+            # catch lasted over an hour.
+            expr: probe_success{instance="https://git.example.org/"} == 0
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "home lab PVE host not serving - git.example.org on tower (VM 907) has not answered for 15m, so the host is probably down and the lab fleet (meridian vm900, CHR) with it. Do NOT confirm with ping: this host answers ICMP while half-booted" }
+          - alert: HomeLabProbeMissing
+            # The probe itself stopped being scraped. Without this, deleting the
+            # target, renaming the job or breaking the module makes
+            # HomeLabHostDown evaluate over an empty series set and go quiet -
+            # which reads exactly like a healthy host. That is the same silent
+            # vacuum that left MeridianBoxDown unable to fire for its whole life
+            # (see the boxes group), and it is worth one extra rule to not
+            # repeat it in a monitor written specifically about false liveness.
+            expr: absent_over_time(probe_success{instance="https://git.example.org/"}[15m])
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "the home lab liveness probe is not being scraped at all - HomeLabHostDown is silently unable to fire, so the host's state is UNKNOWN rather than healthy" }
+          - alert: GlitchTipDown
+            # Error tracking down = the apps are flying blind on frontend
+            # errors, not user-facing - warning, not critical.
+            expr: probe_success{instance="http://glitchtip.glitchtip.svc.cluster.local/_health/"} == 0
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "GlitchTip /_health/ down >10m" }
+          - alert: NovaAPIDeploymentDegraded
+            # RENAMED FROM NovaDeployJobFailed, AND MOVED OUT OF THE boxes
+            # GROUP. Both were names that mislead at the only time this rule is
+            # ever read, which is during an incident.
+            #
+            # There is no Job. nova ships as a k8s Deployment via Flux image
+            # automation, so the reliable signal is a stalled rollout: fewer
+            # available replicas than desired for a sustained window. Somebody
+            # woken by "DeployJobFailed" goes looking for a failed Job, finds
+            # none, and concludes the alert is broken - the worst outcome
+            # available, because the rollout really is stuck.
+            #
+            # And it was in `boxes`, the group for gateway appliances, while
+            # watching a Deployment in this cluster. The group name is carried
+            # onto every alert as `alertgroup`, so it was telling whoever
+            # received it to go and look at the wrong estate.
+            #
+            # Consumers checked before renaming rather than after: no
+            # Alertmanager route matches this alertname (the only alertname
+            # matchers are Watchdog and the alerting-path pair), no dashboard
+            # panel references it, and there is no live silence to orphan. The
+            # two prose references in monitoring/README.md and the comment in
+            # victoria-metrics.yaml are updated in this commit.
+            expr: |
+              (kube_deployment_status_replicas_available{namespace="nova",deployment="nova-api"}
+               < kube_deployment_spec_replicas{namespace="nova",deployment="nova-api"})
+            for: 15m
+            labels: { severity: critical }
+            annotations: { summary: "nova-api rollout unhealthy (available < desired) >15m" }
+          - alert: GuestAuthPathUnavailable
+            # The guest path through 10.15.0.1, which is wg0 (held by the wg-hub-agent hub pod
+            # since ticket window 2; wg-portal is at 0 and must not be an arm here): gateways
+            # send RADIUS there to nova-radius and guest DNS to dnsdist, both on
+            # the same node. Any of the three at zero available replicas means no
+            # guest logs in or no guest resolves, and none has a probe that pages
+            # (NovaHealthzDown is nova-api only). dnsdist runs two replicas, both
+            # on the hub node, so zero means both are gone: a replacement after
+            # node loss waits for a blocklist build (up to GIVE_UP_AFTER when
+            # nothing serves), and that gap is an outage.
+            # 2m rides out a hub restart (the hub pod is Recreate, so a roll is a
+            # short gap by design).
+            expr: |
+              kube_deployment_status_replicas_available{namespace="nova",deployment="nova-radius"} < 1
+              or kube_deployment_status_replicas_available{namespace="wg-portal",deployment="wg-hub-agent-hub"} < 1
+              or kube_deployment_status_replicas_available{namespace="dnsfilter",deployment="dnsdist"} < 1
+            for: 2m
+            labels: { severity: critical }
+            annotations: { summary: "{{ $labels.namespace }}/{{ $labels.deployment }} has no available replica for 2m - the guest path through 10.15.0.1 (RADIUS, DNS) is down" }
+          - alert: PodImagePullFailing
+            # nothing-alerts-on-a-stuck-rollout: netbox-web/netbox-worker's new
+            # ReplicaSet sat in ImagePullBackOff for 6.5 hours while the OLD
+            # pod kept serving happily - the Service stayed up, nothing looked
+            # wrong, and only a human checking pod state by hand (for an
+            # unrelated reason) found it. kubelet already knows this the
+            # moment it happens; nothing surfaced it. FluxResourceNotReady
+            # (this file, `flux` group) now ALSO catches the parent
+            # Kustomization staying stuck at ready="Unknown" for the same
+            # incident class, but that is a 15m-plus, one-hop-removed signal
+            # ("something under this Kustomization will not settle") - this
+            # one names the pod, the container, and the reason directly, the
+            # moment kubelet has been retrying long enough to call it a
+            # backoff rather than a blip.
+            #
+            # One rule across every namespace, not one per workload -
+            # ProbeTargetVanished's own reasoning applies here too: the next
+            # deployment that ships a bad tag should not need someone to
+            # remember to add its own copy of this alert.
+            expr: kube_pod_container_status_waiting_reason{reason=~"ImagePullBackOff|ErrImagePull"} == 1
+            for: 10m
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} container {{ $labels.container }} cannot pull its image ({{ $labels.reason }}) for 10m - a rollout is stuck while an older pod may still be serving, which looks like nothing is wrong from the Service alone."
+          - alert: ProbeTargetVanished
+            # ONE RULE INSTEAD OF ONE COMPANION PER TARGET, and that choice is
+            # the point rather than the expression.
+            #
+            # NovaHealthzDown, BeaconPortalDown and GlitchTipDown each pin an
+            # exact instance URL and compare it to 0. `== 0` needs a series: if
+            # the target stops being scraped - the Service is renamed, the
+            # health path moves, someone tidies the scrape config - the selector
+            # matches nothing, the expression returns nothing, and all three go
+            # QUIET while looking perfectly healthy in the UI.
+            #
+            # The obvious fix is an absent_over_time companion beside each rule.
+            # Rejected: three companions is maintain-by-memory. The fourth probe
+            # target added next month needs somebody to remember to write its
+            # companion, and nobody will - the rule that is missing is exactly
+            # the one nobody notices is missing. This form covers a new target
+            # the moment it is first scraped, with nothing to remember.
+            #
+            # HOW IT WORKS: the left side lists every blackbox target seen in
+            # the last 6h, the right side lists the ones being scraped now, and
+            # `unless` leaves the ones that have STOPPED. A target that never
+            # existed is not in either set, so a typo in a new target is not
+            # caught here - that is ScrapeTargetDown's absence to explain, and
+            # it cannot, which is stated at ORB-ALERT-PLAT-38 rather than
+            # papered over.
+            #
+            # NOT ScrapeTargetDown, and the difference matters: that rule fires
+            # on `up == 0`, so it catches an exporter that is down or refusing.
+            # A target that has been REMOVED produces no `up` series at all, so
+            # up == 0 can never match it. The two are complementary, not
+            # overlapping.
+            #
+            # SCOPED TO THE BLACKBOX JOBS DELIBERATELY. Measured before writing
+            # it: run this shape across every job and it currently reports a
+            # rotated CNPG pod IP and the old node-exporter Service address -
+            # both legitimate, neither an incident. Blackbox instances are
+            # stable URLs that only change when a person changes them, which is
+            # what makes the signal meaningful here and noise everywhere else.
+            #
+            # A RETIREMENT FIRES THIS FOR 6h AND THEN SELF-CLEARS. That is the
+            # intended behaviour and the same trade as the almanac module: a
+            # deliberate removal is loud once, and a silent removal is the thing
+            # this exists to prevent.
+            expr: |
+              count by (job, instance) (last_over_time(up{job=~"blackbox-http.*"}[6h]))
+              unless
+              count by (job, instance) (up{job=~"blackbox-http.*"})
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "blackbox target {{ $labels.instance }} ({{ $labels.job }}) has stopped being scraped - the alert that watches it can no longer fire, so that service's state is UNKNOWN rather than healthy" }
+          - alert: AppleMDMCredentialExpiring
+            # Apple MDM credentials (nova F10) expire annually and their expiry
+            # has NO symptom until a checkout reset silently fails to reach an
+            # Apple TV. The APNs push certificate is the dangerous one: it must
+            # be RENEWED (same certificate, same Apple Account at
+            # identity.apple.com) - issuing a fresh one instead changes the push
+            # topic and forces every enrolled Apple TV to be erased and
+            # re-enrolled by hand. 30 days is the warning window; Apple's own
+            # grace after expiry is about 30 days.
+            #
+            # Bounded below at zero so this does not also fire once the
+            # credential has actually expired. `< 0` is a strict subset of
+            # `< 30d`, so before this bound an expired credential raised BOTH
+            # this warning and the critical below - and the two say different
+            # things about what to do. One alert per state.
+            # min without (instance, pod): every nova-api replica exports it, one alert per credential.
+            expr: (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) < 30 * 24 * 3600
+                  and (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) >= 0
+            for: 1h
+            labels: { severity: warning }
+            annotations:
+              summary: "Apple MDM credential {{ $labels.credential }} expires in under 30 days - RENEW, do not re-issue"
+          - alert: AppleMDMCredentialExpired
+            expr: (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) < 0
+            for: 1h
+            labels: { severity: critical }
+            annotations:
+              summary: "Apple MDM credential {{ $labels.credential }} has EXPIRED - Apple TV management is degraded"
+          # Administrative authentication (nova, migration 0088). Before the
+          # trail existed a password-guessing run against an admin account left
+          # no trace anywhere: nova's login handler logged nothing, the bearer
+          # tokens are stateless, and the rate limiter refuses SILENTLY. These
+          # two rules are the only reason anyone would find out.
+          - alert: NovaAdminLoginFailureSpike
+            # Sustained failed administrative authentications. nova has a
+            # handful of operators, so any steady rate of failures is either an
+            # attack or a broken integration - both worth a look, neither
+            # normal.
+            #
+            # THE THRESHOLD IS PROVISIONAL AND SAYING SO IS THE POINT. The
+            # series does not exist in production yet, so there is no measured
+            # baseline to set it from, and a number invented at design time is
+            # exactly the kind of declared expectation that later reads as
+            # measured. Six failures a minute sustained for fifteen minutes is
+            # far above a mistyped password and far below a determined spray.
+            # Revisit it against the first month of real data and record what
+            # the baseline turned out to be.
+            #
+            # PER MINUTE, NOT PER SECOND, AND THAT IS ABOUT THE ANNOTATION
+            # RATHER THAN THE MATHS. As a per-second rate this fires at 0.1,
+            # and `humanize` renders the resulting 0.2 as "200m/s" - a page
+            # reading 200m/s at three in the morning invites exactly the wrong
+            # conclusion, because m there is milli and a tired reader will take
+            # it for minutes. Scaling to a per-minute figure makes both the
+            # threshold and the fired value say what they mean. Found by the
+            # unit test beside this file, which pins the annotation TEXT and so
+            # could not miss it.
+            expr: sum(rate(nova_admin_auth_attempts_total{outcome!="success"}[15m])) * 60 > 6
+            for: 15m
+            labels: { severity: warning }
+            annotations:
+              summary: "Sustained failed admin logins against nova ({{ $value | humanize }} per minute over 15m) - check GET /api/v1/auth-events?failed=1 for the target account"
+          - alert: NovaAdminAuthTrailSilent
+            # The counter is GONE, not merely idle. nova seeds the everyday
+            # series at zero from boot precisely so this rule can tell those
+            # apart - without the seeding this would fire on any afternoon
+            # nobody logged in, and would have to be deleted.
+            #
+            # It means the audit trail is not reporting, which is the state in
+            # which an attack is invisible again.
+            #
+            # THE SECOND CLAUSE IS WHAT MAKES THIS RULE SAFE TO SHIP BEFORE THE
+            # THING IT WATCHES. A bare absent() fires for a metric that has
+            # never existed, so merging this while nova is undeployed lights it
+            # red thirty minutes later and holds it red - sending whoever
+            # answers to look for a broken audit trail that was never deployed.
+            # That is the mirror image of the alerts we spent the day deleting
+            # for watching series no box emits, and it is the WORSE direction:
+            # an alert that cannot fire wastes nothing, an alert that fires
+            # wrongly recruits a person.
+            #
+            # So the rule arms itself. It stays silent until nova has actually
+            # published the counter at least once, and from then on fires if it
+            # disappears. Ordering stops being something a human has to hold in
+            # their head at merge time.
+            #
+            # The 7d window is the disarm horizon: if nova publishes nothing at
+            # all for a week the rule goes quiet again, which is acceptable
+            # because a nova absent for a week is not a subtle condition and
+            # every other nova alert is already shouting.
+            expr: absent(nova_admin_auth_attempts_total)
+                  and on() (count(count_over_time(nova_admin_auth_attempts_total[7d])) > 0)
+            for: 30m
+            labels: { severity: warning }
+            annotations:
+              summary: "nova published administrative auth counters and has stopped - the audit trail is not reporting and a login attack would be invisible"
+          - alert: DnsdistFilterGaveUp
+            # The one DELIBERATE unfiltered start. No dnsdist pod was serving (node
+            # loss, drain, eviction) and the init container could not build lists
+            # for GIVE_UP_AFTER - nova-api or a list source down - so it wrote
+            # /kv/gave-up and let dnsdist start on the public resolvers rather than
+            # leave every hotel without DNS (dnsfilter's unpublished dnsdist.yaml). The
+            # sidecar keeps building and dnsdist installs the first good generation,
+            # which clears this. Critical, zero delay: every query while it holds is
+            # a guest served unfiltered. DnsdistFilterNotLoaded stands down for it.
+            expr: dnsdist_filter_gave_up == 1
+            for: 0m
+            labels: { severity: critical }
+            annotations:
+              summary: "dnsdist is serving every guest UNFILTERED: it was replaced with no filtered pod serving and could not build blocklists in time, so it started without them. Find why the build fails (listbuilder log: BUILD FAILED - nova-api, a list source); filtering returns by itself once a build succeeds"
+          - alert: DnsdistFilterNotLoaded
+            # THE FILTERING GUARANTEE LAPSING. dnsdist enforces the guest
+            # blocklists itself (dnsfilter's unpublished dnsdist.yaml) and is fail-open
+            # by design: with no valid list generation installed it serves
+            # every client UNFILTERED rather than serving no one, because a
+            # filtering outage must not become a guest-internet outage.
+            #
+            # The init container builds and verifies a generation before
+            # dnsdist starts, so this is not a routine state: it means the
+            # lists on the pod's volume failed dnsdist's own checks at start
+            # (missing, damaged, sentinels absent). A generation dnsdist refuses
+            # AFTER one is installed does not land here - the installed one
+            # keeps serving and DnsdistFilterRefused says so.
+            #
+            # Zero delay and critical: every query while this is 0 is a guest
+            # served unfiltered. A deliberate give-up is DnsdistFilterGaveUp's,
+            # which names the cause; same scrape target, so the labels match.
+            expr: dnsdist_filter_loaded == 0 unless dnsdist_filter_gave_up == 1
+            for: 0m
+            labels: { severity: critical }
+            annotations:
+              summary: "dnsdist has NO filter installed and is resolving every guest UNFILTERED - its startup lists failed validation. Check the dnsdist container log for FILTER NOT LOADED / REFUSED and the listbuilder logs"
+          - alert: DnsdistFilterStale
+            # The listbuilder sidecar republishes at least every 6h
+            # (LIST_REFRESH) and dnsdist installs a new generation within a
+            # second. An age past two refresh periods plus an hour means builds
+            # are failing (a short feed, a dead source, nova unreachable) or
+            # dnsdist is refusing what is built. Filtering is still on - with
+            # lists that stop following upstream - so a warning.
+            expr: dnsdist_filter_age_seconds > 13 * 3600
+            for: 15m
+            labels: { severity: warning }
+            annotations:
+              summary: "dnsdist's installed blocklists are {{ $value | humanizeDuration }} old - the listbuilder has not published a generation dnsdist accepted in two refresh periods. Look for BUILD FAILED in the listbuilder log"
+          - alert: DnsdistFilterRefused
+            # dnsdist re-validates every generation itself (sentinels from both
+            # ends of each store, a control that must miss) before swapping
+            # rules, and keeps the installed one when a check fails. The builder
+            # verifies the same files first, so a refusal here means the two
+            # disagree - a damaged volume, or a bug in one of them.
+            expr: increase(dnsdist_filter_refused[1h]) > 0
+            for: 0m
+            labels: { severity: warning }
+            annotations:
+              summary: "dnsdist refused a blocklist generation the listbuilder published - the previous lists keep serving. The dnsdist log names the failed check (FILTER GENERATION ... REFUSED)"
+          - alert: CIHasNotSucceededAnywhere
+            # THE THRESHOLD IS MEASURED, NOT CHOSEN. Across 547 successful runs
+            # between 2026-07-05 and 2026-08-19 the gap between one org-wide
+            # success and the next had a median of 4 MINUTES, a p99 of 24.4h,
+            # and a maximum ever observed of 24.84h. The tail sits just under
+            # 25h because a daily scheduled workflow holds the floor up, so 36h
+            # does not mean "quiet weekend" - it means the daily job did not run
+            # either. 36h is 1.45x the largest gap a healthy org has ever
+            # produced.
+            #
+            # The outage that prompted this ran to 126 hours and counting.
+            #
+            # max() over repos, not per-repo: a single repo going quiet for two
+            # days is ordinary and would be noise. Nothing succeeding ANYWHERE
+            # is the pipeline, and that is the thing nobody was watching.
+            expr: time() - max(ci_last_success_timestamp_seconds) > 36 * 3600
+            for: 1h
+            labels: { severity: critical }
+            annotations:
+              summary: "No GitHub Actions run has SUCCEEDED anywhere in the org for over 36h - the pipeline has stopped shipping, and merges are landing without producing an image"
+          - alert: CIRunNeverStarted
+            # THE DISCRIMINATOR, folded in from the closed ci-dark-repo-check
+            # design (orbit PR #56, ticket). CIHasNotSucceededAnywhere above
+            # answers the same question this exporter exists for, but needs 36h
+            # to be sure it isn't just a quiet weekend. This does not wait: a
+            # completed run with ZERO recorded steps is GitHub's own record that
+            # the job never started - the org billing block's exact signature -
+            # and that fact does not get truer with more elapsed time.
+            #
+            # max() over repos, same reasoning as CIHasNotSucceededAnywhere: one
+            # repo showing this is still worth paging on immediately (unlike
+            # DARK, this is not ambiguous about whether anything was pushed),
+            # but the aggregation keeps this rule shaped like its neighbor.
+            #
+            # 10m, not immediate: the collection interval is 5m, so this needs
+            # two consecutive confirmations - long enough that a single
+            # mid-scrape GitHub inconsistency isn't a page, short enough that it
+            # still beats CIHasNotSucceededAnywhere's 36h by two orders of
+            # magnitude.
+            expr: max(ci_watch_repo_blocked) == 1
+            for: 10m
+            labels: { severity: critical }
+            annotations:
+              summary: "A declared repo's most recent GitHub Actions run completed with ZERO steps - it never actually started (the org billing-block signature), not a code failure. Check https://github.com/organizations/example-org/settings/billing before assuming anything in the failing repo is broken"
+          - alert: CIWatchBlind
+            # A watcher that cannot see must say so. Without this, a revoked or
+            # expired token freezes every ci_last_success_timestamp_seconds at
+            # its last good value, which reads as a HEALTHY pipeline forever -
+            # the failure mode where the alarm going quiet looks like good news.
+            #
+            # 30m, not immediate: a single failed scrape past a GitHub API blip
+            # is not worth waking anyone, and the collection interval is 5m, so
+            # this needs roughly six consecutive failures.
+            expr: ci_watch_query_success == 0
+            for: 30m
+            labels: { severity: warning }
+            annotations:
+              summary: "ci-watch cannot reach the GitHub API (token expired, revoked, or rate-limited) - the CI staleness alarm is blind, and its timestamps are frozen rather than fresh"
+          - alert: ImageProvenanceUnreviewed
+            # Flux deploys the HIGHEST build-<n> tag of each app image, and an
+            # app repo's CI can push one from any branch. ci-watch resolves that
+            # tag's commit and asks whether the default branch contains it; 0
+            # means an unreviewed build is (or is about to be) live, and that
+            # every later master build sits below it and will not deploy. Fix:
+            # delete the tag from ghcr and pin the setter back, then find how the
+            # branch run got package write. 10m = two collections, so one odd
+            # API answer does not page.
+            expr: max by (app, tag) (ci_image_provenance_reviewed) == 0
+            for: 10m
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.app }} {{ $labels.tag }} is the image Flux deploys and was NOT built from a commit on the default branch (or carries no commit tag) - an unreviewed build is live and later builds cannot outrank it"
+          - alert: ImageProvenanceBlind
+            # The provenance check cannot see an app: its package or compare read
+            # fails, so its verdict is withdrawn rather than frozen. Usually the
+            # token lost read:packages or Contents read (ci-watch.yaml header).
+            expr: max by (app) (ci_image_provenance_query_success) == 0
+            for: 30m
+            labels: { severity: warning }
+            annotations:
+              summary: "ci-watch cannot check the provenance of {{ $labels.app }}'s deployed image tag - an unreviewed build there would not page"
+          - alert: DnsdistUpstreamsDown
+            # dnsdist forwards everything it lets through to 1.1.1.1 and
+            # 9.9.9.9. With both marked down, guests get blocked names answered
+            # and nothing else: guest internet is effectively out. 2m rides out
+            # a health-check blip. Per pod: the Service spreads guests across
+            # both replicas, so one pod with nothing up fails its share.
+            expr: max by (pod) (dnsdist_server_status{server=~"upstream-.*"}) == 0
+            for: 2m
+            labels: { severity: critical }
+            annotations:
+              summary: "dnsdist pod {{ $labels.pod }} has every upstream resolver marked down - the guests it serves can resolve nothing that is not blocked"
+          - alert: DnsdistUpstreamDown
+            # One upstream gone is survivable - the other carries the load -
+            # but it is the last warning before DnsdistUpstreamsDown.
+            expr: dnsdist_server_status{server=~"upstream-.*"} == 0
+            for: 10m
+            labels: { severity: warning }
+            annotations:
+              summary: "dnsdist upstream {{ $labels.server }} has been down for 10m - the other upstream is carrying guest DNS alone"
+          - alert: DnsdistSecurityUpgradeMandatory
+            # dnsdist polls upstream's secpoll zone at startup and prints
+            #   "PowerDNS DNSDist Security Update Mandatory: Upgrade now, see <url>"
+            # and that line is the ONLY notice we get. It scrolls past once, in
+            # a pod log, at 03:00, and nothing ever says it again. The running
+            # 1.9.7 has been printing it in production for the life of the
+            # deployment and it was noticed by a person reading a log by hand.
+            #
+            # Measured on both arms, so this is calibrated rather than assumed:
+            #   1.9.7  -> dnsdist_security_status 3   (upgrade mandatory)
+            #   1.9.16 -> dnsdist_security_status 1   (OK)
+            # The metric discriminates, which is what makes a rule on it worth
+            # having. 0=unknown 1=OK 2=upgrade recommended 3=upgrade mandatory.
+            expr: dnsdist_security_status == 3
+            for: 15m
+            labels: { severity: critical }
+            annotations:
+              summary: "dnsdist reports its own version as requiring a MANDATORY security upgrade - check the advisory linked from the pod log and bump the image tag"
+          - alert: DnsdistSecurityStatusNotOK
+            # Covers 2 (upgrade recommended) and, deliberately, 0 (unknown).
+            #
+            # ZERO IS NOT CLEAN. 0 means the secpoll lookup did not resolve, so
+            # dnsdist does not know whether it is vulnerable - and a rule
+            # written as `> 1` would read that as healthy forever. An egress
+            # policy tightening around this pod would silently convert the
+            # check into one that cannot fail, which is the same failure as a
+            # dark fixture: silent because it is measuring nothing, and
+            # indistinguishable from silent because everything is fine.
+            #
+            # 1h because secpoll is a startup poll plus a slow refresh, and a
+            # pod restarting into a brief DNS blip should not page.
+            expr: dnsdist_security_status != 1 and dnsdist_security_status != 3
+            for: 1h
+            labels: { severity: warning }
+            annotations:
+              summary: "dnsdist security status is {{ $value }} (0=unknown, 2=upgrade recommended) - 0 means the secpoll check itself is not working, not that the version is clean"
+          - alert: HubPollerOffHubNode
+            # ticket. zabbix-server and orb-collector reach the hotel admin
+            # LANs through wg0, which exists on ONE node (the hub agent's). They are
+            # pinned there by a required podAffinity, and that is
+            # IgnoredDuringExecution: when the hub moves (2026-10-31, ksr-n44 ->
+            # m92 -> ksr-n44) the poller stays on the node that no longer holds
+            # wg0 and polls nothing, with every pod Running and Ready. This is
+            # the only signal that says so; the manual check in
+            # the unpublished wireguard-site-routing.md is what it replaces.
+            #
+            # nova-api is a poller too but NOT listed: it is spread
+            # across nodes on purpose, and wg-hub-route routes
+            # 10.64.0.0/14 to the hub unmasqueraded, so an off-hub replica
+            # reaches the admin LANs (ORB-ALERT-PLAT-141). orb-collector also
+            # needs the lab LAN 10.10.10.0/24, which is wg0-only.
+            #
+            # The parentheses are load-bearing: `unless` binds tighter than `or`,
+            # so without them only orb-collector is filtered (test 124 caught it).
+            #
+            # BOTH sides are filtered to Running pods: kube-state-metrics keeps
+            # kube_pod_info for Failed/Evicted pods, so a stale hub agent pod left
+            # on the old hub node would satisfy `unless` and hide a stranded
+            # poller (ORB-ALERT-PLAT-127), and a Failed poller would page.
+            # A Pending poller is left to PodNotReady.
+            #
+            # The anchor is the Running wg-hub-agent-hub pod, the only thing that
+            # says where wg0 is (wg-portal was removed in N7, 2026-11-11). The hub pod
+            # itself is pinned to that node by name (nodeAffinity), so it cannot be
+            # stranded, only Pending (PodNotReady covers that); it is not a poller here.
+            # The fix is to delete the poller pod (the affinity then lands it on
+            # the hub). `unless on(node)` keeps a poller whose node still hosts
+            # the hub pod; with no hub pod series at all every poller matches,
+            # which `for: 10m` absorbs (a hub move takes minutes) and which is
+            # itself worth a look if it lasts.
+            expr: |
+              (
+                (
+                  kube_pod_info{namespace="zabbix", pod=~"zabbix-server-[a-z0-9]+-[a-z0-9]+"}
+                  or kube_pod_info{namespace="orb-collector", pod=~"orb-collector-[a-z0-9]+-[a-z0-9]+"}
+                )
+                * on(namespace, pod) group_left() (kube_pod_status_phase{phase="Running"} == 1)
+              )
+              unless on(node)
+              (
+                kube_pod_info{namespace="wg-portal", pod=~"wg-hub-agent-hub-[a-z0-9]+-[a-z0-9]+"}
+                * on(namespace, pod) group_left() (kube_pod_status_phase{phase="Running"} == 1)
+              )
+            for: 10m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} runs on {{ $labels.node }}, which does not hold wg0 - it cannot reach the hotel admin LANs. Delete the pod so it reschedules next to the hub agent pod"
+          - alert: HubGuestPathOffHubNode
+            # HubPollerOffHubNode's shape for the guest-path workloads that must
+            # sit on the hub: nova-radius and dnsdist (10.15.0.1 is an externalIP
+            # with externalTrafficPolicy Local, so their endpoints must be on the
+            # wg0 node), li-collector (hostPort bound to 10.15.0.1) and
+            # gateway-syslog (hostPorts 5514-5515 on 10.15.0.1: stranded, the
+            # MikroTik/UniFi syslog is dropped silently, ticket). All pin by
+            # a required podAffinity that is IgnoredDuringExecution, so a hub move
+            # leaves them behind and RADIUS or DNS to 10.15.0.1 is dropped.
+            # Critical: stranded nova-radius means no guest logs in, stranded
+            # dnsdist that no guest resolves. 5m, not 10m: a hub
+            # move that takes its followers along settles well inside it.
+            # Fix: delete the pod; the affinity lands it next to the hub agent pod.
+            expr: |
+              (
+                (
+                  kube_pod_info{namespace="nova", pod=~"nova-radius-[a-z0-9]+-[a-z0-9]+"}
+                  or kube_pod_info{namespace="nova", pod=~"li-collector-[a-z0-9]+-[a-z0-9]+"}
+                  or kube_pod_info{namespace="dnsfilter", pod=~"dnsdist-[a-z0-9]+-[a-z0-9]+"}
+                  or kube_pod_info{namespace="monitoring", pod=~"gateway-syslog-[a-z0-9]+-[a-z0-9]+"}
+                )
+                * on(namespace, pod) group_left() (kube_pod_status_phase{phase="Running"} == 1)
+              )
+              unless on(node)
+              (
+                kube_pod_info{namespace="wg-portal", pod=~"wg-hub-agent-hub-[a-z0-9]+-[a-z0-9]+"}
+                * on(namespace, pod) group_left() (kube_pod_status_phase{phase="Running"} == 1)
+              )
+            for: 5m
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} runs on {{ $labels.node }}, which does not hold wg0 - gateway traffic to 10.15.0.1 cannot reach it. Delete the pod so it reschedules next to the hub agent pod"
+          - alert: Hub2GuestPathOffHubNode
+            # HubGuestPathOffHubNode for hub 2: nova-radius-2 and dnsdist-2 are anchored to the
+            # wg-hub-agent-hub-2 pod (wg2, 10.15.1.1, externalTrafficPolicy Local). The hub 1 rule cannot see them:
+            # its pod regexes need exactly two name suffixes, and `nova-radius-2-<rs>-<pod>` has three. Matched to
+            # the hub 2 agent pod ALONE, so a hub 2 follower that lands on the hub 1 node still fires. Critical since
+            # phase 4: gateways hold a hub 2 peer and use 10.15.1.1 as their second RADIUS and DNS path.
+            expr: |
+              (
+                (
+                  kube_pod_info{namespace="nova", pod=~"nova-radius-2-[a-z0-9]+-[a-z0-9]+"}
+                  or kube_pod_info{namespace="dnsfilter", pod=~"dnsdist-2-[a-z0-9]+-[a-z0-9]+"}
+                )
+                * on(namespace, pod) group_left() (kube_pod_status_phase{phase="Running"} == 1)
+              )
+              unless on(node)
+              (
+                kube_pod_info{namespace="wg-portal", pod=~"wg-hub-agent-hub-2-[a-z0-9]+-[a-z0-9]+"}
+                * on(namespace, pod) group_left() (kube_pod_status_phase{phase="Running"} == 1)
+              )
+            for: 5m
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} runs on {{ $labels.node }}, which does not hold wg2 - gateway traffic to 10.15.1.1 cannot reach it. Delete the pod so it reschedules next to the hub 2 agent pod"
+          - alert: Hub2GuestAuthPathUnavailable
+            # GuestAuthPathUnavailable for hub 2: nova-radius-2, the hub 2 agent or dnsdist-2 at zero
+            # available replicas means 10.15.1.1 answers no RADIUS or no DNS. Critical since phase 4:
+            # gateways hold a hub 2 peer. LI and syslog stay hub 1 only, so this does not cover them. A series that does not exist yet (before the Deployment ships) is quiet.
+            expr: |
+              kube_deployment_status_replicas_available{namespace="nova",deployment="nova-radius-2"} < 1
+              or kube_deployment_status_replicas_available{namespace="wg-portal",deployment="wg-hub-agent-hub-2"} < 1
+              or kube_deployment_status_replicas_available{namespace="dnsfilter",deployment="dnsdist-2"} < 1
+            for: 2m
+            labels: { severity: critical }
+            annotations: { summary: "{{ $labels.namespace }}/{{ $labels.deployment }} has no available replica for 2m - the hub 2 guest path through 10.15.1.1 (RADIUS, DNS) is down" }
+          - alert: WgHubAgentPlanNotEmpty
+            # The hub agent enforces wg0 and wg1, so a non-zero plan is a
+            # pass that has not converged: a peer the kernel does not hold, or one it
+            # should drop that a guard holds back. 30m rides out a pass or two. (During
+            # the O2 shadow soak this was the wg-portal-vs-nova diff; wg-portal was
+            # removed in N7.) The hub pod is pinned to the wg0 node by name, so it
+            # cannot read the wrong node's kernel and plan every peer.
+            expr: |
+              sum by (hub) (wg_hub_agent_plan) > 0
+            for: 30m
+            labels: { severity: warning }
+            annotations:
+              summary: "wg-hub-agent has planned {{ $value }} change(s) on {{ $labels.hub }} for 30m without converging. Read the agent log for the peers and any guard holding them back."
+          - alert: WgHubAgentGuardRefused
+            # A guard stopped a pass (db unreachable, count mismatch, bad row,
+            # empty table, staff wall, lease, holder unknown). In observe nothing is lost, but the reason is what
+            # cutover would hit.
+            expr: sum by (hub, reason) (increase(wg_hub_agent_guard_refused[15m])) > 0
+            for: 5m
+            labels: { severity: warning }
+            annotations:
+              summary: "wg-hub-agent guard refused on {{ $labels.hub }}: {{ $labels.reason }}"
+          - alert: WgHubAgentDown
+            # Not scraped: the hub pod or a node-role pod is gone or hung, and the
+            # two alerts above go quiet with it.
+            expr: up{job="wg-hub-agent"} == 0
+            for: 10m
+            labels: { severity: warning }
+            annotations:
+              summary: "wg-hub-agent {{ $labels.instance }} ({{ $labels.agent_role }}) is not scraped for 10m - the shadow soak is not measuring"
+          # The helpdesk worker (the unpublished helpdesk-agent app, ticket). Scaled to zero there is no pod, so no
+          # scrape target and no `up` series: the Deployment's own availability (kube-state-metrics) is
+          # what sees it. Zammad keeps retrying and the worker's sweep catches up on return, so a short
+          # gap loses no mail, only time.
+          - alert: HelpdeskWorkerDown
+            expr: kube_deployment_status_replicas_available{namespace="support",deployment="helpdesk-agent"} < 1
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "helpdesk-agent has no available replica for 5m - support mail is not being answered by the assistant" }
+          - alert: HelpdeskTurnsFailing
+            # outcome="failed": the model call or a Zammad write broke. The ticket gets a note and goes to a
+            # person, so nothing is lost, but the assistant is not doing its job.
+            expr: sum(increase(helpdesk_turns_total{outcome="failed"}[15m])) > 2
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "helpdesk-agent turns are failing (more than 2 in 15m) - check OmniRoute (the claude connection) and the worker log" }
+          - alert: HelpdeskQueueBacklog
+            expr: max(helpdesk_queue_depth) > 10
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "helpdesk-agent has more than 10 tickets queued for 10m - the model or Zammad is slow, and a full queue answers Zammad 503" }
+          - alert: HelpdeskSweepErrors
+            # One failed sweep per 5m tick is the most a 15m window holds (3), so > 1 keeps a margin of one dropped tick.
+            # The 5-minute sweep is what catches a webhook Zammad gave up on; if it cannot list Triage, that net is gone.
+            expr: sum(increase(helpdesk_sweep_errors_total[15m])) > 1
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "helpdesk-agent cannot sweep Triage in Zammad - check the assistant token and the Zammad pod" }
+          - alert: HelpdeskWebhooksRejected
+            # A bad signature (the webhook token and HELPDESK_WEBHOOK_SECRET drifted apart after a rotation) or a
+            # full queue. Either way Zammad's deliveries are being refused. > 2, not > 0: any pod that can reach 8080
+            # can cause one rejection with an unsigned POST.
+            expr: sum(increase(helpdesk_webhooks_rejected_total[15m])) > 2
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "helpdesk-agent is rejecting Zammad webhooks - the signature token drifted from the Zammad webhook, or the queue is full" }
+          # kube-router (job kube-router, :20245 on every node). Since v2.12.0 /healthz reports liveness only, so a
+          # NetworkPolicy sync that keeps failing no longer crash-loops the pod: the node keeps enforcing its last
+          # good ruleset while new or changed policies never land. These two are the only signal. Scoped to the
+          # NetworkPolicyController: this DaemonSet runs --run-firewall only, and the other controllers do not run.
+          - alert: KubeRouterSyncFailing
+            # a failure that persists adds at least one per 5m sync period, and pod, namespace and policy events
+            # request full syncs of their own, so it can count faster. The sync reads informer caches, so failures come
+            # from iptables or ipset. More than one in 15m means at least two failed syncs.
+            expr: sum by (node, controller) (increase(kube_router_controller_sync_failures_total{job="kube-router",controller="NetworkPolicyController"}[15m])) > 1
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "kube-router on {{ $labels.node }} has failed repeated NetworkPolicy syncs - new or changed policies are not being enforced there; read the kube-system/kube-router pod log on that node" }
+          - alert: KubeRouterSyncStale
+            # last_success is 0, not absent, for a controller that has never succeeded, so this also catches a pod
+            # that started and never completed its first sync. 900s is three missed 5m syncs.
+            expr: (time() - max by (node, controller) (kube_router_controller_sync_last_success{job="kube-router",controller="NetworkPolicyController"})) > 900
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "kube-router on {{ $labels.node }} has not completed a NetworkPolicy sync in 15m - policy changes are not landing on that node" }
+          # nova_wifi_source_error is exported by whichever nova-api replica polls the source, each reporting its
+          # own polls (absent until that replica has polled), so max across replicas. A replica on a node that
+          # cannot reach the controller reports 1 while another reports 0: that is the per-node reachability
+          # the single-node blackbox-vsz probe cannot see, and it is why this stays 1 rather than averaging.
+          # Lab hotels (lab="true") are excluded: their controllers come and go by design, as for the other nova-fleet rules.
+          - alert: WifiSourceErroring
+            expr: max by (hotel, lab, kind, source, source_id) (nova_wifi_source_error{lab="false"}) == 1
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "nova cannot poll wifi source {{ $labels.source }} ({{ $labels.kind }}) of {{ $labels.hotel }} from at least one replica for 10m - the controller is down, or a node is off its allowlist; see the source's last error in the console" }
+      # Flux, the deploy mechanism for the whole cluster. Until 2026-08-24
+      # nothing watched it: the apps Kustomization sat Ready=False for hours,
+      # eight commits behind, and a human was the only alarm. These key on
+      # gotk_resource_info, emitted by kube-state-metrics custom-resource-state
+      # from .status.conditions[Ready] (the controllers export no condition
+      # metric). See infrastructure/controllers/monitoring/kube-state-metrics.yaml.
+      - name: flux
+        rules:
+          - alert: FluxResourceNotReady
+            # A Flux resource stuck not-Ready means changes are not reaching the
+            # cluster. 15m is well past every controller's reconcile interval,
+            # so a single failed reconcile that self-heals does not page.
+            # ready_reason is carried ONTO the alert (assert on the reason, not
+            # just the verdict): a frozen apply on a Kustomization while its
+            # GitRepository stays Ready=True reads differently from a fetch or
+            # auth failure on the source - the two mean different things and the
+            # reason is what tells them apart.
+            #
+            # ready=~"False|Unknown", not just "False" (nothing-alerts-on-a-stuck-rollout):
+            # a Kustomization whose own apply succeeds but whose health check
+            # (spec.wait: true) never passes - a Deployment stuck at
+            # ImagePullBackOff, say - does NOT settle into ready="False". It
+            # sits at ready="Unknown", reason="Progressing", RETRYING FOREVER,
+            # because Flux never gives up on a health check the way it gives up
+            # on a failed apply. Confirmed live against the actual `apps`
+            # Kustomization while it was genuinely stuck (nova-demo-migrate-job-fails-connection-refused's
+            # own migrate Job sitting Failed): ready read exactly "Unknown" /
+            # "Progressing", never "False", for the whole time it was stuck -
+            # this alert would never have fired for it, or for netbox's 6.5-hour
+            # ImagePullBackOff, on the original "False"-only expression.
+            expr: gotk_resource_info{ready=~"False|Unknown"} == 1
+            for: 15m
+            labels: { severity: critical }
+            annotations:
+              summary: "Flux {{ $labels.customresource_kind }} {{ $labels.exported_namespace }}/{{ $labels.name }} not Ready for 15m ({{ $labels.ready_reason }}) - changes are not being applied. This is the state that sat invisible for hours on 2026-08-24; if the resource is a Kustomization and its GitRepository is still Ready, the estate has commits it is not applying."
+          - alert: FluxSuspended
+            # A suspended resource never reconciles and freezes its Ready
+            # condition at the last value, so FluxResourceNotReady can never
+            # fire for it - a suspend is a blind spot in the rule above. Suspends
+            # are sometimes deliberate, so this names it as a warning rather than
+            # paging, but it must not be silent: a forgotten suspend is how an
+            # estate quietly stops tracking git.
+            expr: gotk_resource_info{suspended="true"} == 1
+            for: 30m
+            labels: { severity: warning }
+            annotations:
+              summary: "Flux {{ $labels.customresource_kind }} {{ $labels.exported_namespace }}/{{ $labels.name }} suspended >30m - it is not reconciling and no not-Ready alert can fire for it."
+          - alert: KubeStateMetricsDown
+            # THE METRIC SOURCE ITSELF. OffsiteBackupOverdue,
+            # CronJobPersistentlyFailing and FluxMetricsAbsent all read
+            # kube-state-metrics, so when KSM dies every one of them fires (or,
+            # for the ones without an absent() arm, goes silent). On 2026-11-17
+            # a CPU-starved KSM looped for days and six backup criticals went out
+            # for backups that had all succeeded.
+            #
+            # alertmanager.yaml inhibits those three while this fires, so KSM
+            # being down is said ONCE, here, and routed like a backup alert
+            # (email + Slack). The inhibit would otherwise hide real failures,
+            # which is why this alert has to be loud: it means backup and Flux
+            # supervision are BLIND, not that anything is broken.
+            #
+            # absent(up == 1), not up == 0: it also covers the target vanishing
+            # from the scrape config. for: 5m is shorter than the 15m of every
+            # alert it inhibits, so it is already firing when they would start.
+            expr: absent(up{job="kube-state-metrics"} == 1)
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "kube-state-metrics down - backup and Flux supervision is BLIND, backups are not being checked" }
+          - alert: FluxMetricsAbsent
+            # THE INSTRUMENT CONTROL. Everything above keys on gotk_resource_info;
+            # if kube-state-metrics stops emitting it - chart change, the CRS
+            # config broke, RBAC lost, KSM down - the not-Ready detector goes
+            # silent and a frozen estate looks healthy again, the exact failure
+            # this card removes. absent() over a window wider than the KSM scrape
+            # interval so a single missed scrape does not fire. A check that
+            # cannot tell "all Ready" from "not measuring" is not a check.
+            expr: absent(gotk_resource_info)
+            for: 15m
+            labels: { severity: critical }
+            annotations:
+              summary: "gotk_resource_info is absent - kube-state-metrics is no longer emitting Flux readiness, so a stalled Flux reconciliation is invisible again. Check the KSM customResourceState config and RBAC in kube-state-metrics.yaml."
+      # Box fleet: the Zabbix replacement. meridian boxes remote-write
+      # node_exporter (external label nas_identifier=<box>); MikroTik boxes are
+      # scraped by mktxp (job="mktxp", label routerboard_name/name per box).
+      # These rules watch per-box liveness + resource pressure + WAN failover.
+      - name: boxes
+        rules:
+          - alert: MeridianBoxDown
+            # No node_exporter samples from a meridian box for 10m: the box is
+            # offline, its vmagent stopped, or the WG tunnel dropped.
+            #
+            # THIS RULE COULD NOT FIRE UNTIL 2026-08-23, AND THE REASON IS A
+            # TRAP WORTH LEARNING RATHER THAN A TYPO. It read
+            #   (time() - max by (nas_identifier) (node_time_seconds)) > 600
+            # which asks how stale the newest sample is - but a bare series
+            # selector only sees samples inside the 5m lookback, so the
+            # staleness it can report is bounded by 300s and the threshold is
+            # 600. Measured against the real blackout that began 09:50 UTC,
+            # evaluating the shipped expression at historical timestamps:
+            #   09:52  nixos 148s   below 600, silent
+            #   09:54  nixos 268s   below 600, silent
+            #   09:56  SERIES GONE  silent
+            #   10:00+ gone         silent for ever
+            # The staleness climbs toward 300s and then the series vanishes
+            # instead of ageing past the threshold. A 600s threshold on a 300s
+            # lookback is structurally unfireable, and re-keying it onto a
+            # different metric would NOT have fixed it.
+            #
+            # last_over_time over a window LONGER than the threshold is what
+            # repairs it: the series stays alive after the samples stop, so
+            # staleness can actually climb past 600. Same real outage, fixed
+            # expression: silent at 09:52 (correctly, 148s), fires at 10:00 at
+            # 628s, 10:30 at 2428s, 12:30 at 9628s - about ten minutes after
+            # the boxes went dark, instead of never.
+            #
+            # THE 6h WINDOW ALONE SELF-CLEARS A BOX THAT IS STILL DOWN (the
+            # declared-fleet arm below now covers that for every box nova
+            # declares; what follows is why the first arm keeps it). last_over_time
+            # keeps the series alive for 6h after the last sample, so:
+            #   10m .. 6h down   -> staleness climbs past 600, FIRES
+            #   > 6h down        -> the series leaves the window, expression
+            #                       returns nothing, the alert CLEARS ITSELF
+            # So a box that dies Friday evening has stopped paging by Saturday
+            # morning while it is still dark - the reference decayed toward the
+            # fault, which is the decay class (the unpublished CASES.md G5c).
+            #
+            # WHY THE DECAY IS NOT SIMPLY REMOVED. Without it, a DECOMMISSIONED
+            # box - one whose series stops on purpose - would page for ever,
+            # the ghost-peer failure WireGuardPeerStale is currently silenced
+            # for. A box going quiet is the IDENTICAL signal whether it was
+            # unplugged for good or is in a real outage; inference from the
+            # box's own stream cannot tell them apart, which is exactly why
+            # widening the window is not a fix - it only moves the cliff, and
+            # any finite window still clears a box that is genuinely still down.
+            #
+            # WHY ProbeTargetVanished USES THIS SAME CONSTRUCT AND IS CORRECT:
+            # a blackbox target only disappears when a human edits the target
+            # list, so its removal is ALWAYS deliberate and self-clearing after
+            # 6h is always right (see its note above). A meridian box's
+            # disappearance is NOT always deliberate, so the identical construct
+            # that is a decision there is a bounded LIMITATION here. The
+            # difference is the subject, not the expression.
+            #
+            # THE DECLARED SUBJECT CLOSES THE 6h DECAY (G5c). The second arm pages
+            # a box in the DECLARED fleet (nova_gateway_enrolled{kind="meridian"})
+            # that has no node_time_seconds left in the 6h window, so a box still
+            # in that set pages for as long as it is down, and a box removed from
+            # it (a decommission) clears once the first arm's window passes. A
+            # box nova does not declare keeps the old 6h decay. If nova itself
+            # stops publishing, the second arm goes quiet and the rule falls back
+            # to the first. Cases ORB-ALERT-BOXES-65..67.
+            #
+            # {job="node"} IS LOAD-BEARING. Unfiltered, node_time_seconds also
+            # matches the CLUSTER's own node-exporter, which carries no
+            # nas_identifier - measured at a live timestamp the aggregation
+            # returns TWO series, one for nixos and one with an EMPTY
+            # nas_identifier sitting permanently at ~20s. That second series
+            # can never be stale, and its annotation would read "meridian box
+            # <blank> no metrics".
+            #
+            # D5 AND D6 ARE CLOSED, and this note used to record the opposite:
+            # that zz-lab-meridian remote-wrote nothing whatsoever so could never
+            # appear here, and that nas_identifier carried vm900's HOSTNAME rather
+            # than its NAS id. Both were true when written and neither is now.
+            # Re-measured 2026-08-24 over a seven-day window:
+            #
+            #   nas_identifier="nixos"    08-17 00:00Z .. 08-23 10:00Z, then stops
+            #   vm900-meridian-fallback   starts 08-23 14:00Z, continuous since
+            #   zz-lab-meridian           starts 08-23 14:00Z, continuous since
+            #
+            # THE WRONG LABEL STOPPED AND BOTH CORRECT ONES STARTED, which is a
+            # stronger claim than "the old series has aged out of the query window"
+            # - a series leaves a window whether or not anything was fixed, so
+            # ageing out is not evidence of a fix. No series of any kind has carried
+            # "nixos" since 08-23 15:00Z. The rule now covers both boxes.
+            #
+            # WHAT IS STILL NOT COVERED, so this does not read as more than it is:
+            # two UNPROVISIONED boxes share the fallback id "meridian-unprovisioned"
+            # and collide exactly as nixos did. That is the collision rule below,
+            # and it was always a different gap from these two.
+            #
+            # nas_identifier!="" ADDED 2026-08-24 with MeridianSeriesUnlabelled.
+            # This rule groups by nas_identifier and TEMPLATES it into a page,
+            # so a job="node" series without that label pages naming a blank
+            # box - confirmed by running this expression against exactly that
+            # input: summary="meridian box  no metrics >10m (offline?)". The
+            # selector makes the nameless series unreachable here; the guard
+            # rule below reports it, so excluding it is not the same as hiding
+            # it. Neither half is safe alone.
+            # LAB BOXES ARE EXCLUDED via nova_gateway_lab, the same fix and the
+            # same reason as MikrotikGatewayContactLost: this series does not
+            # self-clear (the 6h decay aside, a box in the declared fleet keeps
+            # being evaluated), so a deliberately powered-off lab box would page
+            # CRITICAL and stay firing until someone retires it. zz-lab-meridian
+            # and vm900-meridian-fallback are lab boxes doing exactly that today.
+            # MIND THE JOIN KEY - this is why it is label_replace and not a bare
+            # `unless on(nas_identifier) nova_gateway_lab`. node_time_seconds is
+            # keyed by nas_identifier; nova_gateway_lab is keyed by nas. The bare
+            # form matches on a label the right side does not carry, so it
+            # excludes NOTHING and reads green while doing nothing - verified live
+            # (bare form left both lab boxes in; label_replace excluded both).
+            # The values are equal (nas_identifier == nas for meridian boxes), so
+            # relabelling nas -> nas_identifier is sound. Cases ORB-ALERT-BOXES-57
+            # (non-lab still fires - the control) and 58 (lab excluded).
+            expr: ((time() - max by (nas_identifier) (last_over_time(node_time_seconds{job="node",nas_identifier!=""}[6h]))) > 600 or max by (nas_identifier) (label_replace(nova_gateway_enrolled{kind="meridian"}, "nas_identifier", "$1", "nas", "(.+)")) unless on(nas_identifier) max by (nas_identifier) (last_over_time(node_time_seconds{job="node",nas_identifier!=""}[6h]))) unless on(nas_identifier) label_replace(nova_gateway_lab, "nas_identifier", "$1", "nas", "(.*)")
+            for: 0m
+            labels: { severity: critical }
+            annotations: { summary: "meridian box {{ $labels.nas_identifier }} no metrics >10m (offline?)" }
+          - alert: MikrotikGatewayContactLost
+            # A MikroTik gateway nova's poll can no longer reach. A polled kind
+            # has NO other nova-side liveness: a MikroTik runs no node-exporter
+            # (so MeridianBoxDown, keyed on node_time_seconds, is blind to it)
+            # and never POSTs /api/v1/gateways/<nas>/stats (so the
+            # Loki-access-log gateway-contact-check cannot see it either). Before
+            # this rule a MikroTik could be powered off and NOTHING would alert.
+            #
+            # WHAT DIRECTION THIS WATCHES, stated because the repo's own
+            # unpublished CASES.md analysis warns the naive reading is wrong.
+            # nova_gateway_last_seen_timestamp_seconds is stamped for a MikroTik
+            # ONLY by a liveview poll that SUCCEEDED (store.TouchGatewaysSeen via
+            # internal/liveview/runner.go - okIDs only, throttled 1/min). So the
+            # value freezes when nova's OUTBOUND poll to the box stops
+            # succeeding: the box is unreachable FROM the cluster (powered off,
+            # WAN or WG tunnel down). time()-value then climbs past 900 and this
+            # fires. It does NOT watch the box-to-nova PUSH direction that failed
+            # on 2026-08-23 - a MikroTik has no push path, so that direction is
+            # unmeasurable for this kind, and the poll it does have is the same
+            # cluster-originated direction that stayed green through that
+            # incident. This closes the "a polled MikroTik has zero nova-side
+            # liveness alerting" gap, NOT the push/ingest gap. A receiver-side
+            # signal (RADIUS accounting attributed to the NAS) would be needed
+            # for the latter and is not wired into last_seen for this kind today.
+            #
+            # WHY THIS DOES NOT HAVE THE DECAY/SELF-CLEAR CLASS (CASES.md G5c).
+            # The series is sourced from nova's DECLARED inventory
+            # (store.GatewaysLastSeen = every enabled, unretired gateway), so
+            # while the box is dark nova keeps EXPORTING its row with the value
+            # FROZEN - time()-value climbs without bound and the alert stays
+            # firing for the whole outage, rather than ageing out of a lookback
+            # the way MeridianBoxDown's last_over_time[6h] does. The series drops
+            # only when the gateway is retired or disabled IN NOVA (a deliberate
+            # decommission), which clears the alert correctly. This is the
+            # declared-subject fix the MeridianBoxDown note above calls for,
+            # applied to the one kind that has no other signal.
+            #
+            # LIMITS: kind="mikrotik" is deliberate (meridian is
+            # MeridianBoxDown's). A never-contacted MikroTik has no timestamp
+            # series (nil last_seen) so this cannot see it - that is the separate
+            # nova_gateway_enrolled-unless-last_seen gap. If nova-api itself is
+            # down the series stops for ALL gateways and this clears; that is
+            # NovaHealthzDown / the nova scrape-target rules' job, not this one.
+            # LAB BOXES ARE EXCLUDED via `unless on(nas,wg_ip) nova_gateway_lab`,
+            # and this is load-bearing precisely BECAUSE of the no-self-clear
+            # property above. chr-lab-01 is currently the only mikrotik and it is
+            # a home-lab CHR that is legitimately powered off for long stretches.
+            # Without the exclusion a dark lab box would not "page when off" - it
+            # would sit as a PERMANENTLY-FIRING critical in the boxes group until
+            # someone retired it in nova, which is how a group learns to be
+            # ignored and the next real page goes unseen. The exclusion is by the
+            # declared nova_gateway_lab series (value 1 for lab gateways, absent
+            # otherwise), NOT by the "lab" substring in the name - inferring
+            # lab-ness from a string shape is the mistake removed elsewhere today.
+            # MeridianBoxDown has the identical defect for zz-lab-meridian and is
+            # carded separately (meridian-boxdown-exclude-lab) rather than matched.
+            #
+            # Live-validated 2026-08-24 vs prod VictoriaMetrics: chr-lab-01
+            # (kind=mikrotik, wg_ip 10.15.0.3) present with last_seen ADVANCING
+            # 1787594297 -> 1787594373 over ~119s (staleness 28s then 99s) - a
+            # healthy polled box sits far below 900 and the value is real
+            # freshness, not a frozen constant. Unit cases: boxes-unittest.yaml
+            # ORB-ALERT-BOXES-53..55.
+            # max without (instance, pod): every nova-api replica exports the same stored timestamp; one alert per box.
+            expr: (time() - max without (instance, pod) (nova_gateway_last_seen_timestamp_seconds{kind="mikrotik"})) > 900 unless on(nas, wg_ip) nova_gateway_lab
+            for: 0m
+            labels: { severity: critical }
+            annotations: { summary: "mikrotik gateway {{ $labels.nas }} ({{ $labels.wg_ip }}) unreachable by nova poll >15m (offline?)" }
+          - alert: MeridianNASIdentifierCollision
+            # TWO BOXES WRITING INTO ONE TIME SERIES. Every meridian scrapes its
+            # own loopback, so a box's whole label set is
+            # {job="node", instance="127.0.0.1:9100", nas_identifier=<id>} and
+            # the NAS id is the ONLY thing telling two boxes apart. Give two of
+            # them the same id and remote-write does not conflict or complain -
+            # it interleaves their samples into a single series.
+            #
+            # THIS IS WHAT D5 ACTUALLY WAS, and the original diagnosis - that
+            # zz-lab-meridian "remote-writes nothing whatsoever" - was wrong.
+            # Measured over the historical data rather than reasoned about: the
+            # nas_identifier="nixos" series carried 240 samples/hour while each
+            # correctly-labelled box carries 120, which at a 30s scrape is
+            # exactly two writers. Both boxes were shipping the entire time,
+            # into the same series, because both were unenrolled and both fell
+            # back to the NixOS default hostname.
+            #
+            # A COLLISION IS WORSE THAN A SILENT BOX, which is why it earns its
+            # own rule rather than being folded into MeridianBoxDown. A silent
+            # box produces no series and the fleet count is visibly short. A
+            # collision produces a series that LOOKS healthy and whose values
+            # alternate between two machines - so BoxDiskFull and BoxMemoryHigh
+            # were evaluating a blend of two filesystems and two memory pools,
+            # `max by (nas_identifier)` silently took whichever was worse, and
+            # any alert would have named an id belonging to neither box in
+            # particular.
+            #
+            # THE D6 FIX DID NOT REMOVE THE COLLISION, it only made the label
+            # honest. The fallback is now the agent's CONFIGURED nasId, which is
+            # "meridian-unprovisioned" on a stock target - so two unprovisioned
+            # boxes still collide, on a value that reads like a placeholder
+            # instead of a real hotel. That is a better failure and not a fixed
+            # one, and it is exactly the state a newly-imaged pair arrives in.
+            #
+            # WHY BOOT TIME AND NOT THE SAMPLE RATE. Counting samples per window
+            # detects this too (240 vs 120), but the threshold would silently
+            # encode the 30s scrape interval and break the day metricship's
+            # scrapeInterval changes. Boot time is interval-independent: one
+            # machine reports one constant, and a reboot moves it exactly once.
+            # Four changes in ten minutes cannot be reboots, so the rule is
+            # meaningful under either reading - either two boxes share an id, or
+            # one box is rebooting every two minutes, and both want a human.
+            #
+            # Measured on the real incident and on the current healthy fleet:
+            # the colliding series showed 40 changes per 10m, and each
+            # single-writer box shows 0.
+            expr: changes(node_boot_time_seconds{job="node"}[10m]) > 3
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "nas_identifier {{ $labels.nas_identifier }} is being written by more than one box - its series is a blend and every per-box rule for it is wrong" }
+          - alert: MeridianFleetMetricsAbsent
+            # NOBODY is remote-writing node metrics at all. This is the guard
+            # against the shape of failure the rule above actually had for its
+            # entire life: an expression that yields no series is silent, and
+            # silence is indistinguishable from health.
+            #
+            # It is deliberately not per-box. When the answer is "there are
+            # none" there is no per-box series left to key on, which is why no
+            # repair to MeridianBoxDown can cover this case and it needs a rule
+            # of its own. absent_over_time yields a series precisely when the
+            # selector matched no sample in the window.
+            #
+            # It is also the continuation of MeridianBoxDown past its 6h
+            # window: after that a silent box stops being reported per-box, and
+            # this is what stays up. Today it is not hypothetical - with
+            # zz-lab-meridian contributing nothing, one box leaving is the
+            # whole fleet leaving.
+            #
+            # If the fleet is ever legitimately reduced to zero remote-writing
+            # boxes, silence this in Alertmanager rather than deleting it. A
+            # rule deleted for being noisy today is the blind spot found the
+            # hard way tomorrow, which is the entire history of this group.
+            expr: absent_over_time(node_time_seconds{job="node"}[15m])
+            for: 5m
+            labels: { severity: critical }
+            annotations: { summary: "no meridian box has remote-written node metrics for 15m - the fleet metric pipeline is dark and every per-box rule in this group is silently returning no series" }
+          - alert: BoxDiskFull
+            # Box root/data filesystem over 85% used (meridian node_exporter).
+            # job="node" for the same reason as BoxMemoryHigh. This one was
+            # accidentally safe - the cluster happens not to expose "/" - but
+            # relying on another fleet's mountpoint layout is a coincidence,
+            # not a guarantee, and it would break silently.
+            expr: |
+              (1 - (node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|overlay|squashfs",mountpoint=~"/|/nix|/data"}
+                    / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|overlay|squashfs",mountpoint=~"/|/nix|/data"})) > 0.85
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas_identifier }} disk {{ $labels.mountpoint }} >85% full" }
+          - alert: BoxMemoryHigh
+            # Box memory over 90% used (meridian node_exporter).
+            #
+            # job="node" is the MERIDIAN fleet and it is load-bearing. Without
+            # it this matched the CLUSTER's node-exporter too, which carries no
+            # nas_identifier - so a cluster node under memory pressure fired
+            # this rule and rendered "box  memory >90% used": a warning about a
+            # nameless box. Measured on live data, the unqualified selector
+            # returned three series, two named meridian boxes and one blank.
+            #
+            # It also collided with NodeMemoryPressure, which is the SAME
+            # CONDITION written the other way round (<10% available is >90%
+            # used) - so one machine crossing that line fired BOTH rules, one
+            # naming a node and one naming nothing. Each rule now owns a fleet.
+            expr: (1 - (node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})) > 0.90
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas_identifier }} memory >90% used" }
+          - alert: WANFailoverActive
+            # A box has failed over to its backup WAN - the site is running
+            # degraded and the primary link needs attention.
+            #
+            # THIS RULE COULD NOT FIRE FOR ITS ENTIRE LIFE, and it is worth
+            # saying so here rather than in a commit nobody re-reads. The
+            # comment used to open "Contract: meridian's exporter emits ..." -
+            # but that contract was only ever implemented on THIS side.
+            # meridian shipped no exporter, meridian_wan_active appeared nowhere
+            # in its source, and there were zero meridian_* series in
+            # VictoriaMetrics. The rule was green because it had no data, not
+            # because no box had failed over. A rule comment that says
+            # "contract" is a claim about somebody else's repository; check the
+            # emitter exists there rather than trusting the metric name reads
+            # plausibly here.
+            #
+            # The emitter now exists: meridian's agent serves the series on a
+            # loopback port and the box's own Alloy scrapes it as job="meridian"
+            # and remote-writes it (meridian internal/wan/metrics.go and
+            # modules/metricship.nix). nas_identifier is attached as a
+            # remote-write external label, which is why the box never emits it.
+            #
+            # THE MODEL IS NOT dhcpcd's TWO-UPLINK ONE, which is what the
+            # original comment assumed. meridian manages N uplinks ordered by a
+            # configured route metric, with optional weighted load balancing.
+            # So wan="primary" is the LOWEST-METRIC uplink and wan="backup" is
+            # every other one; the role follows the configuration, not today's
+            # health, so it does not move when a failover happens. Two
+            # consequences to know before reading a quiet graph: a single-WAN
+            # box emits no backup series at all and can never fire this, which
+            # is correct; and when EVERY uplink is down no series is 1, because
+            # a box with no working uplink is a MeridianBoxDown, not a failover.
+            #
+            # THE COVERAGE CLAIM THAT USED TO SIT HERE WAS WRONG, and it was
+            # wrong in the way this same comment warns about four paragraphs
+            # up. It read: "If the agent's metrics endpoint stops answering,
+            # up{job="meridian"} goes to 0 and ScrapeTargetDown covers it - so
+            # the absence of these series is itself alerted on, which is the
+            # part that was missing." It assumed the failure mode is the
+            # endpoint REFUSING, and asserted a covering rule without checking
+            # that its precondition is what actually happens.
+            #
+            # What actually happens, measured 2026-08-23: the endpoint ANSWERS
+            # and returns an empty body. up was 1 on both boxes for 78 and 99
+            # minutes with scrape_samples_scraped at 0 throughout, so
+            # ScrapeTargetDown (up == 0) could not fire, and nothing else in
+            # the estate referenced scrape_samples_scraped at all. The absence
+            # of these series was NOT alerted on; it was the one thing nobody
+            # was watching.
+            #
+            # It is covered now, by two rules that exist because of it:
+            # ScrapeTargetEmpty in the platform group catches up==1 with no
+            # samples generically, and MeridianExporterSilent below catches a
+            # live box that publishes no meridian_wans_configured.
+            #
+            # nas_identifier!="" ADDED 2026-08-24 with MeridianSeriesUnlabelled.
+            # This rule groups by nas_identifier and TEMPLATES it into a page,
+            # so a job="node" series without that label pages naming a blank
+            # box - confirmed by running this expression against exactly that
+            # input: summary="meridian box  no metrics >10m (offline?)". The
+            # selector makes the nameless series unreachable here; the guard
+            # rule below reports it, so excluding it is not the same as hiding
+            # it. Neither half is safe alone.
+            expr: max by (nas_identifier) (meridian_wan_active{wan="backup",nas_identifier!=""}) == 1
+            for: 2m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas_identifier }} on BACKUP WAN (primary down)" }
+          - alert: MeridianExporterSilent
+            # A box that is DEMONSTRABLY ALIVE publishes no WAN exporter series
+            # at all. This is the row Ryan's contract calls "exporter silent:
+            # box not updated, agent down, or the endpoint regressed".
+            #
+            # meridian_wans_configured is the right series to key on precisely
+            # because it is emitted UNCONDITIONALLY - every other series in the
+            # family is per-uplink, so a box with no declared uplinks emits
+            # nothing at all, and a correct box is then indistinguishable from a
+            # regressed one. That is not a hypothetical either: it is the state
+            # both live boxes were in on 2026-08-23 before v0.2.9
+            # (meridian internal/wan/metrics.go).
+            #
+            # THE LEFT SIDE IS A LIVENESS PROOF AND IT IS LOAD-BEARING. Keyed
+            # on node_time_seconds (the same signal MeridianBoxDown uses), an
+            # offline box loses BOTH sides at once and this stays quiet, which
+            # is correct - an offline box is a MeridianBoxDown, and two alerts
+            # for one cause is how a fleet gets muted. A bare selector, not
+            # last_over_time: extending the left side past the right would
+            # manufacture exactly the double-fire it is here to avoid.
+            #
+            # 15m because a box legitimately loses its exporter across an
+            # agent restart or a release rollout, and neither should page.
+            #
+            # nas_identifier!="" ADDED 2026-08-24 with MeridianSeriesUnlabelled.
+            # This rule groups by nas_identifier and TEMPLATES it into a page,
+            # so a job="node" series without that label pages naming a blank
+            # box - confirmed by running this expression against exactly that
+            # input: summary="meridian box  no metrics >10m (offline?)". The
+            # selector makes the nameless series unreachable here; the guard
+            # rule below reports it, so excluding it is not the same as hiding
+            # it. Neither half is safe alone.
+            expr: |
+              count by (nas_identifier) (node_time_seconds{job="node",nas_identifier!=""})
+              unless
+              count by (nas_identifier) (meridian_wans_configured{nas_identifier!=""})
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas_identifier }} is alive but publishes NO meridian WAN metrics - agent not updated, exporter down, or the endpoint regressed" }
+          - alert: MeridianWANMetricsPartial
+            # The box declares uplinks and reports none of their health: the
+            # unconditional gauge arrives, the per-uplink series do not. A
+            # PARTIAL regression, which is the one shape neither of the rules
+            # above can see - the exporter is answering, so ScrapeTargetEmpty
+            # is quiet, and wans_configured is present, so MeridianExporterSilent
+            # is quiet, and meridian_wan_active being absent looks exactly like
+            # a box with nothing declared.
+            #
+            # HONEST ABOUT ITS OWN FIREABILITY: this cannot fire in production
+            # today and I would rather say so than let a green rule imply a
+            # checked one. It needs a box to declare at least one uplink, both
+            # live boxes declare none, and nothing currently schedules that -
+            # the same gate that keeps WANFailoverActive dormant. What CAN be
+            # verified today, and is the check worth having, is the negative:
+            # with wans_configured=0 this must stay silent, because zero
+            # declared uplinks is a legitimate steady state (failover is opt-in
+            # for multi-WAN sites) and a rule that pages on it would be muted
+            # within a week.
+            #
+            # nas_identifier!="" ADDED 2026-08-24 with MeridianSeriesUnlabelled.
+            # This rule groups by nas_identifier and TEMPLATES it into a page,
+            # so a job="node" series without that label pages naming a blank
+            # box - confirmed by running this expression against exactly that
+            # input: summary="meridian box  no metrics >10m (offline?)". The
+            # selector makes the nameless series unreachable here; the guard
+            # rule below reports it, so excluding it is not the same as hiding
+            # it. Neither half is safe alone.
+            expr: |
+              (max by (nas_identifier) (meridian_wans_configured{nas_identifier!=""}) > 0)
+              unless
+              count by (nas_identifier) (meridian_wan_up{nas_identifier!=""})
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas_identifier }} declares uplinks but reports no per-uplink WAN health - the exporter regressed partially" }
+          - alert: MeridianWANProbeDown
+            # A tracked uplink is FAILING ITS REACHABILITY PROBE while the box
+            # itself is healthy. meridian_wan_probe_ok is 1 when the uplink can
+            # reach the internet and 0 when it cannot - distinct from
+            # meridian_wan_up (the link is administratively up) and
+            # meridian_wan_active (this uplink is the one currently routing).
+            # A link can be up and active and still fail its probe, and until
+            # now nothing watched that: a box on two uplinks loses one silently,
+            # keeps serving on the other, stays healthy on every existing
+            # signal, and the NEXT uplink failure is then a surprise outage
+            # with no warning that redundancy was already gone. On a single-WAN
+            # box a probe failure is an outage the box cannot self-report,
+            # because the box reaches nova over that same path only if failover
+            # or a second route carries it.
+            #
+            # NO SEPARATE LIVENESS GUARD, BY THE SAME REASONING AS
+            # MeridianExporterSilent: `== 0` needs the series present, and an
+            # offline box stops publishing meridian_wan_probe_ok entirely, so
+            # this cannot fire for a box that is down - that is MeridianBoxDown's
+            # job, and firing both for one offline box is the double-alert the
+            # rest of this group is careful to avoid. The series being present
+            # at 0 IS the proof the box is alive and the uplink is not.
+            #
+            # RELATION TO WANFailoverActive, which is deliberate not accidental:
+            # if the PRIMARY probe fails and failover moves to backup, that rule
+            # says "on backup" and this one says WHICH uplink died, by iface.
+            # They are different facts and a primary failure lighting both is
+            # acceptable; suppressing this one when failed-over would blind the
+            # case that matters most - the BACKUP probe failing (pure redundancy
+            # loss, no failover, no other signal) and both uplinks failing at
+            # once. Per (nas_identifier, wan, iface) so a two-uplink box names
+            # exactly which one is dead. Warning, not critical: the box is still
+            # serving; it is degraded, not down. 10m so a single reprobe cycle
+            # or a brief flap does not page.
+            #
+            # UNLIKE MeridianWANMetricsPartial above, this CAN fire in
+            # production today: meridian_wan_probe_ok is emitted for the primary
+            # uplink on the live boxes (measured 2026-08-25, vm900 primary=1),
+            # so a real probe failure would trip it now, not only once failover
+            # config is scheduled.
+            expr: meridian_wan_probe_ok == 0
+            for: 10m
+            labels: { severity: warning }
+            annotations:
+              summary: "box {{ $labels.nas_identifier }} uplink {{ $labels.wan }} ({{ $labels.iface }}) is failing its reachability probe for 10m - the link is up to the box but cannot reach the internet. On a multi-WAN box this is silent redundancy loss; the box stays healthy on every other signal while running on its remaining uplink."
+          - alert: MeridianClockNotDisciplined
+            # THE GATEWAY HALF OF THE CLOCK STORY. NodeClockNotSynchronising in
+            # the platform group covers job="node-exporter", which is the
+            # cluster's own nodes; it says in its own comment that meridian
+            # boxes remote-write the same node_timex_* family under job="node"
+            # and are NOT covered. This is that coverage. RADIUS accounting
+            # records and certificate validation both depend on a gateway
+            # knowing the time, and a gateway is the machine furthest from
+            # anyone who would notice.
+            #
+            # WHY maxerror AND NOT offset is argued at length on the cluster
+            # rule and the argument transfers unchanged: offset reports the
+            # last SUCCESSFUL comparison, so it goes quiet holding a stale
+            # small value exactly when time sync dies, while maxerror is the
+            # kernel's error bound, climbing at the frequency tolerance every
+            # second and reset only by a successful poll.
+            #
+            # THE SCOPE IS EXCLUSIVE BY MEASUREMENT, NOT BY ASSUMPTION.
+            # Measured 2026-08-24: node_timex_maxerror_seconds exists under
+            # exactly two jobs - node-exporter (3 series, the cluster) and node
+            # (2 series, both meridian, both carrying nas_identifier). No
+            # series under job="node" lacks nas_identifier, so this cannot
+            # reach a cluster node and the cluster rule cannot reach a box.
+            # Both directions are pinned by cases rather than left to the
+            # selector, because the selector is exactly what a later edit
+            # breaks.
+            #
+            # THE THRESHOLD IS 8s AND IT IS DELIBERATELY NOT THE CLUSTER'S 4s.
+            # This is the whole reason this rule was not a copy. Re-derived on
+            # the gateways themselves over 13h of raw samples on 2026-08-24:
+            #   climb          0.0300 s/min   (same kernel tolerance)
+            #   poll interval  34.0m median   (same as the cluster)
+            #   sawtooth peak  1.02s          (same healthy ceiling)
+            # So far identical, and copying 4s would have looked justified.
+            # It is not, because of what the cluster does NOT do:
+            #
+            #   GATEWAYS MISS POLLS IN HEALTHY OPERATION. vm900-meridian-fallback,
+            #   inside those same 13 hours and with nothing wrong, showed a
+            #   68.5m gap peaking at 2.04s and a 102.5m gap peaking at 3.07s,
+            #   recovering on its own both times. Its NTP path is a WireGuard
+            #   tunnel, not a datacentre LAN, and it is lossy.
+            #
+            # 3.07s is 77% of the way to 4s. A 4s threshold on this fleet is
+            # about one more missed poll from paging on a link that is merely
+            # lossy, and an alert that pages on a self-healing blip is muted
+            # within a week - which would take the real coverage with it. 8s is
+            # eight missed polls, about 4.4 hours with nothing disciplining the
+            # clock, 2.6x the worst healthy excursion actually observed and
+            # still less than half the 16s at which the kernel gives up. It
+            # buys the margin with delay, and delay is the right currency here:
+            # nothing downstream breaks at four hours of drift bound.
+            #
+            # RE-DERIVE RATHER THAN TRUST THIS NUMBER if the fleet grows past
+            # the two lab boxes. Both boxes measured here are lab boxes; a
+            # production gateway on a decent path may well hold the 1.02s
+            # ceiling cleanly, and then 8s is looser than it needs to be. The
+            # measurement is the part worth keeping, not the constant.
+            #
+            # ABSENCE IS NOT COVERED HERE. If the timex series vanish these go
+            # quiet, and quiet is indistinguishable from a healthy clock -
+            # MeridianClockMetricsAbsent below is that guard.
+            #
+            # ALL THREE OF THESE RULES ARE PROVEN FIREABLE AGAINST LIVE SERIES,
+            # which is not a formality in this group: MeridianBoxDown was
+            # structurally unfireable for its entire life and looked healthy
+            # throughout, because nothing ever checked that its expression
+            # COULD match. Measured 2026-08-24 by running each shipped
+            # expression against production with only its threshold moved, so
+            # the selector and the aggregation are the shipped ones:
+            #   maxerror > 8    -> empty (correct);  > 0.1 -> both boxes
+            #   sync_status == 0 -> empty (correct); == 1  -> both boxes
+            #   the `unless` contract -> empty (correct); against a metric name
+            #     that genuinely does not exist -> both boxes
+            # Each positive control returns both nas_identifiers with the right
+            # label, so a real drift has a path to a page. Re-run these rather
+            # than trusting a green unittest if the label scheme ever moves.
+            expr: max by (nas_identifier) (node_timex_maxerror_seconds{job="node",nas_identifier!=""}) > 8
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "meridian box {{ $labels.nas_identifier }} clock has not been disciplined by a time source for hours - maxerror is past 8s, NTP is probably unreachable from the box; RADIUS accounting timestamps and certificate validation are downstream of this" }
+          - alert: MeridianClockUnsynced
+            # THE HARD BACKSTOP: the kernel has set its unsynchronised flag,
+            # which it does not do until maxerror reaches 16s - by the
+            # arithmetic above about nine hours after discipline stopped, and
+            # hours behind the rule above. If this ever fires without its
+            # neighbour having fired first, the neighbour is broken and that is
+            # the more interesting fact.
+            #
+            # for: 15m IS LOAD-BEARING HERE IN A WAY IT IS NOT ON THE CLUSTER,
+            # and this is the second thing the gateways do that the cluster
+            # nodes do not. A meridian box BOOTS INTO THIS ALERT'S CONDITION.
+            # Measured on zz-lab-meridian's first samples after it came up on
+            # 2026-08-23: at 13:42:00 it reported maxerror 16.0 with
+            # sync_status 0 - an undisciplined clock, flag set, both rules'
+            # conditions true - and by the very next scrape 30s later it was at
+            # 0.012, disciplined. That is one sample, every boot, on every box.
+            # Without a `for:` this rule pages on every reboot of every gateway
+            # and is silenced immediately. 15m is far past the observed 30s
+            # recovery and still nine hours ahead of nothing.
+            expr: min by (nas_identifier) (node_timex_sync_status{job="node",nas_identifier!=""}) == 0
+            for: 15m
+            labels: { severity: critical }
+            annotations: { summary: "meridian box {{ $labels.nas_identifier }} kernel clock is UNSYNCHRONISED - RADIUS accounting records are being written with an untrusted clock and certificate validation will start failing" }
+          - alert: MeridianClockMetricsAbsent
+            # A box that is DEMONSTRABLY ALIVE publishes no clock series at
+            # all. Same gauge-contract shape as MeridianExporterSilent above,
+            # and here for the same reason: both rules above key on
+            # node_timex_* series, and an expression that matches no series is
+            # silent. A gateway whose timex collector stopped reporting is
+            # indistinguishable, to those two rules, from a gateway whose clock
+            # is perfect.
+            #
+            # NOT HYPOTHETICAL. The timex collector is one line of
+            # node_exporter configuration; disabling the collector set, or
+            # shipping an image that trims it, removes clock coverage from the
+            # whole fleet and turns both rules above permanently green. That is
+            # the failure this group keeps finding - MeridianBoxDown was
+            # structurally unfireable for its entire life and looked healthy
+            # the whole time.
+            #
+            # THE LEFT SIDE IS A LIVENESS PROOF AND IT IS LOAD-BEARING, exactly
+            # as in MeridianExporterSilent. Keyed on node_time_seconds, an
+            # OFFLINE box loses both sides at once and this stays quiet, which
+            # is correct: an offline box is a MeridianBoxDown, and two alerts
+            # for one cause is how a fleet gets muted. A bare selector and not
+            # last_over_time, deliberately - extending the left side past the
+            # right would manufacture the double-fire it exists to avoid.
+            #
+            # ABSENT IS NOT ZERO, which is the distinction the contract turns
+            # on. sync_status == 0 is the box affirmatively saying "my clock is
+            # not disciplined" and is a CRITICAL page above. No series at all
+            # is the box saying nothing, and reads as health to every rule that
+            # selects on it. They are different failures and they need
+            # different rules; folding them together would let the silent case
+            # inherit the loud one's threshold and disappear.
+            expr: |
+              count by (nas_identifier) (node_time_seconds{job="node",nas_identifier!=""})
+              unless
+              count by (nas_identifier) (node_timex_maxerror_seconds{job="node",nas_identifier!=""})
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "meridian box {{ $labels.nas_identifier }} is alive but publishes NO clock metrics - the timex collector is gone and both clock rules for this box are silently returning no series" }
+          - alert: MeridianSeriesUnlabelled
+            # A series in the fleet's scrape jobs carrying NO nas_identifier.
+            # This rule exists because the scope boundary between the gateway
+            # rules and the cluster rules was, until now, an ABSENCE - "no
+            # job='node' series lacks nas_identifier" - and an absence cannot
+            # fail. It holds until someone adds something, and nothing goes red
+            # on the day it stops holding. Ryan raised that against the
+            # boundary I asserted and he was right: a property of today is not
+            # a guarantee.
+            #
+            # WHAT THIS ACTUALLY CATCHES, WRITTEN NARROWLY ON PURPOSE because
+            # the first version of this comment overclaimed and Ryan caught it.
+            # It catches A FOREIGN TARGET CROSSING THE BOUNDARY: something
+            # scraped under one of these jobs that is not a meridian box and so
+            # carries no nas_identifier. That is a real way for the boundary to
+            # break and it is worth a rule.
+            #
+            # IT DOES *NOT* CATCH A MERIDIAN BOX LOSING ITS NAME, and cannot,
+            # because a box cannot fail in that direction. meridian
+            # modules/metricship.nix sets the external label as
+            #   nas_identifier = coalesce(sys.env("MERIDIAN_NAS_ID"), "<fallbackNasId>")
+            # and fallbackNasId defaults to the agent's configured nasId. An
+            # absent or empty env var FALLS THROUGH, it does not blank, so
+            # nas_identifier="" is structurally unreachable from a box shipping
+            # through metricship. Do not read this rule as label-integrity
+            # coverage for the fleet; on the meridian side it is a boundary
+            # rule, not a labelling rule.
+            #
+            # WHICH MEANS THE ONLY MERIDIAN-SIDE FAILURE MODE IS A WRONG VALUE,
+            # NOT A MISSING ONE - and this rule is blind to all of it. "nixos"
+            # was a wrong value; "meridian-unprovisioned" shared by two boxes is
+            # a wrong value. Blank is not on the menu. What catches a wrong
+            # value today is the COLLISION it causes
+            # (MeridianNASIdentifierCollision); a single box with a wrong but
+            # UNIQUE id is not detectable from metrics at all and would need the
+            # box's own view of its NAS id exported to close.
+            #
+            # ONE SENTINEL PER SCRAPE JOB, and that is the reason for the `or`.
+            # External labels are applied per job, so each job needs its own
+            # witness, and the witness must be a series every box emits
+            # UNCONDITIONALLY or a quiet box would look like a labelling
+            # failure. node_time_seconds is that for job="node";
+            # meridian_wans_configured is that for job="meridian" (it is emitted
+            # unconditionally for exactly this reason - see
+            # MeridianExporterSilent). The per-uplink series are NOT sentinels:
+            # meridian_wan_up and meridian_wan_active are legitimately absent on
+            # a box with no declared uplinks.
+            #
+            # THE SECOND JOB IS HERE BECAUSE THE EXCLUSIONS ARE. The
+            # nas_identifier!="" selectors added to WANFailoverActive,
+            # MeridianExporterSilent and MeridianWANMetricsPartial act on
+            # job="meridian" series (measured 2026-08-24: meridian_wans_configured
+            # is 2 series, all job="meridian" on :9102). Guarding only job="node"
+            # would leave those three with exclusions and NO reporter - exactly
+            # the shape this rule exists to refuse. Ryan caught that too. It is
+            # tempting to argue one sentinel is enough because the same external
+            # label feeds both jobs, but that is shared plumbing rather than
+            # anything the rules state, and it stops being true the day anything
+            # else is scraped under job="meridian".
+            #
+            # THE JOB FILTERS ARE LOAD-BEARING AND MEASURABLY SO: the cluster's
+            # own node-exporter carries no nas_identifier on any series, so
+            # without them this fires on three cluster series immediately and
+            # for ever. Measured 2026-08-24 - the unfiltered form returns 3, the
+            # shipped form returns nothing.
+            #
+            # IT SEES ONLY A LIVE VIOLATION. Keyed on current series, so with
+            # for: 15m a nameless series must persist about 15 minutes to be
+            # reported; one that appears and vanishes inside that window is not
+            # caught. Accepted deliberately - the failure worth catching is a
+            # persistent one, and a shorter delay would page on every
+            # scrape-config reload.
+            #
+            # warning, not critical: this reports that the MONITORING is wrong,
+            # not that a hotel is down. It wants a human the same working day,
+            # and it should not wake one at night.
+            expr: |
+              count by (job) (node_time_seconds{job="node",nas_identifier=""})
+              or
+              count by (job) (meridian_wans_configured{job="meridian",nas_identifier=""})
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "a series under job=\"{{ $labels.job }}\" is being written with NO nas_identifier - something that is not a meridian box is being scraped into the fleet's scope, and every by (nas_identifier) rule on that job is now either naming a blank box or silently ignoring one" }
+          - alert: BoxNICMappingUnapplied
+            # A configured NIC mapping is NOT IN EFFECT on the box. This
+            # failure is silent where it happens: the boot-time renamer logs
+            # "MAC not found, skipping", exits 0, and the unit goes green, so
+            # the box reports itself healthy while its WAN may be on the wrong
+            # port. nova recomputes the condition from the deployed document
+            # against the MACs the box actually has and exposes it per reason.
+            #
+            # TWO REASONS, ALERTED SEPARATELY (by (nas, reason)), because they
+            # need different people:
+            #   nic_absent    no interface carries that MAC - dead NIC, pulled
+            #                 cable, different slot. Hardware, someone on site.
+            #   rename_failed another interface carries it - the NIC is there
+            #                 and the rename did not take. Ours, reproducible.
+            # One combined alert would send both to whoever read it first.
+            #
+            # for: 30m, not minutes. The fact only moves when the box reports
+            # facts, and a box rebooting into a slow-probing NIC sits in this
+            # state briefly and legitimately. 30m is past that and still well
+            # inside a working day.
+            #
+            # DELIBERATELY NOT ALERTING on nova_interface_mapping_unknown. The
+            # fact shipped 2026-08-20, so every box predating that build
+            # reports nothing and unknown starts at roughly the whole fleet.
+            # An alert on it would fire everywhere on day one and be muted
+            # within the week, taking this alert with it. Unknown is a number
+            # to watch fall, not a page.
+            # nas!="" and reason!="" ADDED 2026-08-24 with
+            # NovaMappingSeriesUnlabelled. This rule groups by (nas, reason) and
+            # templates BOTH into its page, so a series missing either label
+            # pages naming A BLANK BOX - "box  NIC mapping not in effect ()" -
+            # which is an alert nobody can act on and cannot even attribute.
+            #
+            # These two labels are NOT in the same position as nas_identifier on
+            # the meridian rules. There the label is an external label applied by
+            # metricship, which falls through to a default rather than blanking,
+            # so empty is structurally unreachable. nas and reason are set by
+            # NOVA on an exported metric, so an application bug CAN omit them.
+            # Weaker than a live exposure, stronger than impossible.
+            #
+            # A selector alone would be worse than the bug: it makes the
+            # offending series VANISH from the alert, converting a badly-named
+            # page into no page at all. The exclusion is therefore paired with
+            # NovaMappingSeriesUnlabelled below, which reports exactly what this
+            # selector now hides. Neither is correct without the other.
+            expr: max by (nas, reason) (nova_gateway_interface_mapping_unapplied{nas!="",reason!=""}) > 0
+            for: 30m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas }} NIC mapping not in effect ({{ $labels.reason }})" }
+          - alert: NovaMappingSeriesUnlabelled
+            # The reporter for the exclusion above. nova is exporting
+            # nova_gateway_interface_mapping_unapplied series with no nas, or no
+            # reason, or both - so BoxNICMappingUnapplied is now silently
+            # skipping them and a real unapplied mapping could go unpaged.
+            #
+            # THIS EXISTS BECAUSE THE ALTERNATIVE WAS AN ABSENCE. "no series
+            # lacks these labels" is a property of today, and an absence cannot
+            # fail - it holds until somebody changes the exporter, and nothing
+            # goes red on the day it stops holding. The same argument that put
+            # MeridianSeriesUnlabelled next to the nas_identifier exclusions
+            # applies here, and for a metric whose labels are set by application
+            # code it applies with more force rather than less.
+            #
+            # THE `missing` LABEL IS THE POINT OF THE label_replace. A single
+            # count would tell you something is unlabelled without telling you
+            # WHICH label, and the two have different causes: a missing reason
+            # means the exporter computed the condition and could not say why, a
+            # missing nas means it cannot say for whom. Reporting them as one
+            # number would send both to whoever read it first, which is the same
+            # mistake this group already avoids by alerting the two reasons
+            # separately.
+            #
+            # warning, not critical: this reports that the MONITORING is wrong,
+            # not that a hotel is down. It wants a human the same working day.
+            #
+            # for: 15m, matching MeridianSeriesUnlabelled: it sees only a LIVE
+            # violation, so a series that appears and vanishes inside the window
+            # is not reported. The failure worth catching is a persistent one.
+            expr: |
+              label_replace(count(nova_gateway_interface_mapping_unapplied{nas=""}), "missing", "nas", "", "")
+              or
+              label_replace(count(nova_gateway_interface_mapping_unapplied{reason=""}), "missing", "reason", "", "")
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "nova is exporting interface-mapping series with no {{ $labels.missing }} label - BoxNICMappingUnapplied now excludes them, so an unapplied NIC mapping on those boxes would never page" }
+          - alert: MeridianCacheNotBuilding
+            # The in-cluster attic feeder (builder/meridian-cache, hourly) has
+            # not SUCCEEDED for 3h. This is the leading indicator that the
+            # fleet cannot update: the CronJob builds the same prod closure the
+            # boxes build, from the same revision, so it goes red roughly 20
+            # minutes BEFORE the first box does (measured 2026-08-21: last
+            # success 07:03:41Z, first box failure 07:24:29Z). When it is red
+            # there is also no cached closure to substitute, so every box is
+            # forced into a local build that is failing for the same reason.
+            #
+            # THIS IS NOT A DUPLICATE OF JobFailed, and the difference is the
+            # whole point. JobFailed sees a Job that ran and failed. This sees
+            # the ABSENCE of success, which also covers the cases where no Job
+            # fails because none is created: the CronJob suspended, its
+            # schedule broken, the controller wedged, pods never scheduled.
+            # Those are the failure modes that produce silence rather than a
+            # red Job, and silence is what this whole card is about.
+            #
+            # Scoped to this one CronJob on purpose. A generic
+            # "no cronjob is stale" rule needs a per-CronJob threshold - hourly
+            # and nightly jobs cannot share one - and a single wrong constant
+            # would either page on every nightly job or never fire on this one.
+            # Generalise it when a second CronJob earns its own threshold, not
+            # before.
+            #
+            # 3h, not 2h: the job takes ~4 min when it works, and a single
+            # missed hourly run (node pressure, image pull) is not an incident.
+            # Three consecutive missed runs is.
+            expr: time() - kube_cronjob_status_last_successful_time{namespace="builder",cronjob="meridian-cache"} > 10800
+            for: 10m
+            labels: { severity: warning }
+            annotations: { summary: "builder/meridian-cache has not built the meridian closure for >3h - the fleet has no cached closure to update from" }
+      # The alerting path watching itself. Every other group in this file
+      # assumes that a rule which fires reaches a human; this group is the only
+      # thing that checks the assumption.
+      #
+      # THREE THINGS ARE DELIBERATELY ABSENT and each absence is a decision, not
+      # an oversight:
+      #
+      # 1. There is no "Alertmanager is down" rule. Adding job_name=alertmanager
+      #    to the scrape config puts it under the existing ScrapeTargetDown
+      #    (up == 0), which already covers the whole-instance case. A second
+      #    rule would be a duplicate that has to be kept in step with the first.
+      #
+      # 2. There is no cluster-peer rule. Alertmanager runs replicas: 1 with
+      #    strategy Recreate, so alertmanager_cluster_members is 1 and there is
+      #    no second peer to disagree with. A peer-disagreement alert here could
+      #    never fire in either direction - it would be green forever and prove
+      #    nothing. The peer rules belong in the change that adds the second
+      #    replica, where they can be tested against a real split.
+      #
+      # 3. There is no config-reload rule. The obvious one is
+      #    alertmanager_config_last_reload_successful == 0, and it is
+      #    unreachable in THIS deployment: the pod carries
+      #    reloader.stakater.com/auto, so a config change RESTARTS the pod
+      #    rather than sending SIGHUP. An invalid config therefore makes
+      #    Alertmanager exit at startup - CrashLoopBackOff, caught by
+      #    PodCrashLooping - and the reload counter never gets the chance to
+      #    report a failure. It would be a green-forever check.
+      - name: alerting
+        rules:
+          - alert: AlertmanagerNotificationsFailing
+            # A notification that Alertmanager ABANDONED. This is the metric
+            # that means "a human was not told", and the distinction from its
+            # neighbour matters: alertmanager_notification_requests_failed_total
+            # counts individual HTTP attempts INCLUDING ones that later
+            # succeeded, so a rule built on it fires on transient blips that
+            # cost nothing. notifications_failed_total increments only when the
+            # retry chain gives up.
+            #
+            # Verified against a scratch Alertmanager (same image) rather than
+            # read off the source: a dead endpoint produced reason="other" after
+            # 7 retry attempts, and an endpoint that answered but rejected the
+            # payload produced reason="clientError" after 1 - both incrementing
+            # this counter by exactly one per abandoned notification, while
+            # production sat at 0 across 100 delivered notifications.
+            #
+            # Summed over `reason` on purpose. A delivery path that alternates
+            # between two failure modes is one incident, not two alerts; the
+            # reason is still on the series for whoever opens the dashboard.
+            #
+            # Any increase at all is worth an alert, and that is not a low bar
+            # by accident: repeat_interval is 4h, so a single abandoned
+            # notification can mean nobody hears about an incident for four
+            # hours. In a healthy system this counter never moves.
+            expr: sum by (integration) (increase(alertmanager_notifications_failed_total[15m])) > 0
+            labels: { severity: critical }
+            annotations: { summary: "Alertmanager abandoned {{ $labels.integration }} notifications - alerts fired but were not delivered" }
+          - alert: AlertmanagerAlertsInvalid
+            # Alerts rejected at the door. vmalert believes it delivered them,
+            # Alertmanager never accepted them, and without this nothing
+            # anywhere records the loss. Proven reachable rather than assumed:
+            # POSTing a label-less alert to /api/v2/alerts on the scratch
+            # instance moved this counter 0 -> 1 and returned 400.
+            expr: increase(alertmanager_alerts_invalid_total[15m]) > 0
+            labels: { severity: warning }
+            annotations: { summary: "Alertmanager rejected {{ $labels.version }} alerts as invalid - they were sent but never accepted" }
+          - alert: VMAlertSendingFailed
+            # The hop BEFORE Alertmanager. If vmalert cannot hand an alert over,
+            # nothing downstream of it can fail - or report - anything.
+            expr: increase(vmalert_alerts_send_errors_total[15m]) > 0
+            labels: { severity: critical }
+            annotations: { summary: "vmalert cannot deliver alerts to {{ $labels.addr }}" }
+          - alert: VMAlertRuleEvaluationFailing
+            # A rule whose expression errors never fires, and a rule that never
+            # fires looks exactly like a healthy system. This is the only
+            # instrument for that state anywhere in the stack: the Watchdog is
+            # vector(1) and keeps evaluating cleanly however broken its
+            # neighbours are, so the dead man's switch stays green throughout.
+            expr: increase(vmalert_execution_errors_total[15m]) > 0
+            labels: { severity: warning }
+            annotations: { summary: "vmalert rule evaluation is erroring - the affected alerts cannot fire at all" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vmalert
+  namespace: monitoring
+  annotations:
+    # Rule edits land via the mounted ConfigMap; vmalert does not hot-reload
+    # rule files, so reloader must roll it on rules.yml changes.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: vmalert } }
+  template:
+    metadata: { labels: { app: vmalert } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, seccompProfile: { type: RuntimeDefault } }
+      # Movable: may run on the actions-runner nodes. See the unpublished zero-downtime-upgrade-plan.md section 9.
+      tolerations:
+        - {key: actions-runner, operator: Equal, value: "true", effect: NoSchedule}
+      containers:
+        - name: vmalert
+          # Keep in step with the victoria-metrics-single chart's app version and the vmalert-tool pinned in
+          # the unpublished install-vmalert-tool.sh: mismatched versions evaluate time-window rules differently,
+          # making CI green about a red cluster. Bump all three together.
+          image: victoriametrics/vmalert:v1.147.0
+          args:
+            - --datasource.url=http://vm-victoria-metrics-single-server.monitoring.svc:8428
+            - --notifier.url=http://alertmanager.monitoring.svc:9093
+            - --remoteWrite.url=http://vm-victoria-metrics-single-server.monitoring.svc:8428
+            # Restores alert for-state from the ALERTS_FOR_STATE series remoteWrite stores, so a restart (every
+            # rules edit, via reloader) does not reset every pending for: clock to zero.
+            - --remoteRead.url=http://vm-victoria-metrics-single-server.monitoring.svc:8428
+            - --rule=/rules/rules.yml
+            - --evaluationInterval=1m
+            - --external.url=https://grafana.example.com
+          ports: [{ containerPort: 8880 }]
+          # Until this is Ready the alerting rules are not being evaluated, and that looks the same as nothing firing.
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 8880
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts: [{ name: rules, mountPath: /rules }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+      volumes: [{ name: rules, configMap: { name: vmalert-rules } }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vmalert
+  namespace: monitoring
+spec:
+  selector: { app: vmalert }
+  ports: [{ name: http, port: 8880, targetPort: 8880 }]

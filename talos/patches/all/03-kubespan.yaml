@@ -1,0 +1,16 @@
+# Inter-node traffic over KubeSpan (WireGuard mesh owned by Talos, UDP 51820).
+#
+# The endpoint filter is load-bearing: without it KubeSpan announced the
+# nodes' wg0 tunnel addresses as candidate endpoints and node 2's mesh
+# traffic blackholed into the wrong WireGuard interface (etcd sync stalled
+# mid-join, 2026-08-13). Only the public /16 may be advertised.
+#
+# 51820 is ALSO why the wg-portal hub listens on 51822: KubeSpan is hardwired
+# to 51820 and the two cannot share a port on one host.
+machine:
+  network:
+    kubespan:
+      enabled: true
+      filters:
+        endpoints:
+          - 198.51.100.0/24

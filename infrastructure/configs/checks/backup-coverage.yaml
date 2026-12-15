@@ -1,0 +1,259 @@
+# Is every Postgres cluster, and every Garage bucket, backed up? The same guard
+# as pg-dump-offsite (which enumerates DATABASES) one level up, over CLUSTERS: a
+# cluster once ran two days with no backup while every job reported success.
+# THE CONTRACT IS AN ANNOTATION ON THE CLUSTER, not a list here:
+#   backup.example.com/offsite: <namespace>/<cronjob>   what backs it up
+#   backup.example.com/offsite: none                    nothing does, and
+#   backup.example.com/offsite-reason: <why>            here is why
+# Garage buckets are not objects, so their answer is on the garage HelmRelease
+# that declares them (clusterConfig.buckets), keyed per bucket:
+#   backup.example.com/offsite.<bucket> / backup.example.com/offsite-reason.<bucket>
+# `none` without a reason counts as unanswered. The named CronJob must exist, or
+# the claim could outlive a deleted job.
+# The unpublished cnpg-scrape-coverage check reads the same annotation: it asserts a cluster
+# claiming coverage is also scraped by the cnpg job in victoria-metrics.yaml,
+# else CNPGBackupStale is unfirable for it. Change the meaning in both.
+# Fails the Job; JobFailed in vmalert alerts.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-coverage
+  namespace: platform-checks
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backup-coverage
+rules:
+  # Cluster-scoped and read-only: a one-namespace view would reproduce the blind
+  # spot.
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    verbs: [get, list]
+---
+# The bucket list: one named HelmRelease, not every release's values.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-coverage
+  namespace: garage
+rules:
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    resourceNames: [garage]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-coverage
+  namespace: garage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: backup-coverage
+subjects:
+  - kind: ServiceAccount
+    name: backup-coverage
+    namespace: platform-checks
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: backup-coverage
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backup-coverage
+subjects:
+  - kind: ServiceAccount
+    name: backup-coverage
+    namespace: platform-checks
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-coverage-check
+  namespace: platform-checks
+spec:
+  # After both dump jobs (03:40, 03:50).
+  schedule: "10 4 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 600
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: backup-coverage-check
+        spec:
+          serviceAccountName: backup-coverage
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                # Must match the /tmp mount below; suites point it at a private dir per run
+                # (a shared laptop /tmp made concurrent runs clobber each other).
+                - name: SCRATCH
+                  value: /tmp
+                # 48h, not 24h: these jobs are daily, so 24h goes red on one missed night, which
+                # is a retry, not an outage.
+                - name: STALE_AFTER_HOURS
+                  value: "48"
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  # One list call, parsed with jq. An earlier draft used a
+                  # jsonpath per cluster with the dots in the annotation key
+                  # escaped by hand - fragile against a key containing a slash,
+                  # and N+1 API calls to answer one question.
+                  kubectl get clusters.postgresql.cnpg.io -A -o json > "$SCRATCH/clusters.json"
+                  total="$(jq '.items | length' "$SCRATCH/clusters.json")"
+
+                  # A run that found nothing is NOT a pass. If the API returns
+                  # an empty list - RBAC wrong, CRD missing, wrong context - the
+                  # loop below does nothing and "0 problems" reads exactly like
+                  # a clean estate. This check has to be able to fail when it
+                  # cannot see.
+                  if [ "$total" -eq 0 ]; then
+                    echo "FATAL: no CNPG clusters visible - the API is not answering or the RBAC is wrong. An empty answer is not a pass." >&2
+                    exit 1
+                  fi
+                  echo "postgres clusters in the estate: $total"
+
+                  jq -r '.items[] | [
+                           .metadata.namespace,
+                           .metadata.name,
+                           (.metadata.annotations["backup.example.com/offsite"] // ""),
+                           (.metadata.annotations["backup.example.com/offsite-reason"] // "")
+                         ] | @tsv' "$SCRATCH/clusters.json" > "$SCRATCH/coverage.tsv"
+
+                  # Garage buckets, as rows of the same shape. The same rule
+                  # about an empty answer: no buckets seen is a check that
+                  # cannot see, not an estate with nothing to back up.
+                  kubectl -n garage get helmrelease garage -o json > "$SCRATCH/garage.json"
+                  buckets="$(jq '[.spec.values.clusterConfig.buckets[]?] | length' "$SCRATCH/garage.json")"
+                  if [ "$buckets" -eq 0 ]; then
+                    echo "FATAL: no Garage buckets visible in garage/garage clusterConfig.buckets - an empty answer is not a pass." >&2
+                    exit 1
+                  fi
+                  echo "garage buckets in the estate: $buckets"
+                  jq -r '(.metadata.annotations // {}) as $a | .spec.values.clusterConfig.buckets[].name | [
+                           "garage",
+                           ("bucket:" + .),
+                           ($a["backup.example.com/offsite." + .] // ""),
+                           ($a["backup.example.com/offsite-reason." + .] // "")
+                         ] | @tsv' "$SCRATCH/garage.json" >> "$SCRATCH/coverage.tsv"
+
+                  problems=0
+                  while IFS="$(printf '\t')" read -r ns name covers reason; do
+                    [ -n "$ns" ] || continue
+                    case "$covers" in
+                      "")
+                        echo "UNCOVERED: $ns/$name has no backup.example.com/offsite annotation - nobody has decided how it is backed up" >&2
+                        problems=$((problems+1))
+                        ;;
+                      none)
+                        if [ -z "$reason" ]; then
+                          echo "UNDECIDED: $ns/$name declares no off-site backup but gives no reason - 'none' on its own is indistinguishable from a copied annotation" >&2
+                          problems=$((problems+1))
+                        else
+                          echo "  $ns/$name: deliberately not backed up off-site ($reason)"
+                        fi
+                        ;;
+                      */*)
+                        jns="${covers%%/*}"; jname="${covers##*/}"
+                        if ! kubectl -n "$jns" get cronjob "$jname" >/dev/null 2>&1; then
+                          echo "BROKEN CLAIM: $ns/$name names cronjob $covers, which does not exist" >&2
+                          problems=$((problems+1))
+                        else
+                          # A CronJob OBJECT existing proves nothing about whether it RAN.
+                          # Both dump jobs sat Failed for 8 days (2026-09-14 -> 09-22) while
+                          # this check printed "covered" for them, because it stopped here.
+                          # Gate on lastSuccessfulTime instead.
+                          last="$(kubectl -n "$jns" get cronjob "$jname" \
+                            -o jsonpath='{.status.lastSuccessfulTime}' 2>/dev/null)"
+                          if [ -z "$last" ]; then
+                            echo "NEVER SUCCEEDED: $ns/$name names cronjob $covers, which exists but has no lastSuccessfulTime - it has never completed a backup" >&2
+                            problems=$((problems+1))
+                          else
+                            # Compared as STRINGS, never parsed. kubectl emits
+                            # RFC3339 UTC - zero-padded, 'Z'-suffixed - and that
+                            # form sorts lexically exactly as it sorts in time, so
+                            # the only date call needed is formatting the threshold
+                            # EPOCH, which busybox and GNU date spell the same way
+                            # (`-d @N`). Parsing $last was the coupling: GNU
+                            # `date -d "$last"` is rejected by busybox (every real
+                            # timestamp read UNPARSEABLE, measured 2026-09-22), and
+                            # the busybox `-D <fmt>` fix is rejected by GNU - each
+                            # spelling bound the script to one base image.
+                            # The shape check is what makes the comparison exact for
+                            # the form kubectl emits (it does not reject impossible
+                            # values like month 99, which kubectl never produces):
+                            # anything else (a fractional second, an offset instead
+                            # of Z) fails CLOSED rather than comparing wrongly.
+                            case "$last" in
+                              [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z)
+                                threshold="$(date -u -d "@$(( $(date -u +%s) - ${STALE_AFTER_HOURS:-48} * 3600 ))" +%Y-%m-%dT%H:%M:%SZ)"
+                                if [ "$last" \< "$threshold" ]; then
+                                  echo "STALE: $ns/$name is covered by cronjob $covers but its last SUCCESS was $last, before $threshold (the ${STALE_AFTER_HOURS:-48}h limit) - the backup is not running" >&2
+                                  problems=$((problems+1))
+                                else
+                                  echo "  $ns/$name: covered by cronjob $covers (last success $last)"
+                                fi
+                                ;;
+                              *)
+                                echo "UNPARSEABLE: $ns/$name cronjob $covers reports lastSuccessfulTime '$last', which is not RFC3339 UTC (YYYY-MM-DDTHH:MM:SSZ) - treating as stale" >&2
+                                problems=$((problems+1))
+                                ;;
+                            esac
+                          fi
+                        fi
+                        ;;
+                      *)
+                        echo "MALFORMED: $ns/$name has backup.example.com/offsite=$covers - expected <namespace>/<cronjob> or 'none'" >&2
+                        problems=$((problems+1))
+                        ;;
+                    esac
+                  done < "$SCRATCH/coverage.tsv"
+
+                  if [ "$problems" -gt 0 ]; then
+                    echo "backup-coverage: $problems cluster(s)/bucket(s) without a decided, working off-site backup" >&2
+                    exit 1
+                  fi
+                  echo "backup-coverage: all $total clusters and $buckets buckets have a decided off-site backup"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

@@ -1,0 +1,72 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: promtail
+  namespace: monitoring
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: promtail
+    namespace: flux-system
+  values:
+    config:
+      clients:
+        - url: http://loki.monitoring.svc:3100/loki/api/v1/push
+      snippets:
+        # Replaces the chart default (`- cri: {}`), so cri is restated. ZITADEL logs a
+        # `missing translation` warning carrying the whole email template args, the one-time invite or
+        # reset Code included. Never ship that line (the zitadel-message-texts Job stops it at source).
+        pipelineStages:
+          - cri: {}
+          - match:
+              selector: '{namespace="zitadel"} |= "missing translation"'
+              action: drop
+    # GOMEMLIMIT keeps GC working before the cgroup edge: at the old 128Mi limit promtail stopped
+    # discovering new pod logs (silent loss) before being OOMKilled. Liveness restarts a wedged process.
+    extraEnv:
+      - name: GOMEMLIMIT
+        value: 460MiB
+    livenessProbe:
+      httpGet:
+        path: /ready
+        port: http-metrics
+      initialDelaySeconds: 15
+      periodSeconds: 15
+      timeoutSeconds: 3
+      failureThreshold: 6
+    # Tolerates the actions-runner node taint so the DaemonSet runs on all nodes. Setting
+    # `tolerations` REPLACES the chart defaults, so the control-plane entries are restated.
+    tolerations:
+      - key: node-role.kubernetes.io/master
+        operator: Exists
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    # 5s, not the chart's 1s, so CPU-contention spikes don't flap the DaemonSet. Full probe restated:
+    # this key replaces the chart default wholesale.
+    readinessProbe:
+      failureThreshold: 5
+      httpGet:
+        path: /ready
+        port: http-metrics
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      successThreshold: 1
+      timeoutSeconds: 5
+    # Memory: 512Mi ceiling is the headroom GOMEMLIMIT=460MiB is set against; the 256Mi request
+    # sits above the observed peak so the scheduler does not over-pack nodes.
+    # CPU limit 1 core is a blast-radius cap (a wedged pod took 5.5 cores on the apiserver node);
+    # 500m sits below observed bursts and would throttle the shipper.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi

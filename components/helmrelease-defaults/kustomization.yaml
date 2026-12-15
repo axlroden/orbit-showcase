@@ -1,0 +1,12 @@
+# Hardening applied to every HelmRelease in a directory that includes this
+# component. Included explicitly by each directory that ships a HelmRelease
+# (one line in its kustomization.yaml) rather than injected through Flux's
+# spec.patches, so a local `kustomize build <dir>` shows the release exactly
+# as Flux applies it and the schema check in CI validates the merged object.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: helm.toolkit.fluxcd.io
+      kind: HelmRelease
+    path: helmrelease-defaults.yaml

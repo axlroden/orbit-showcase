@@ -1,0 +1,17 @@
+# Default deny for anything pod-networked here. INERT today: every pod in this
+# namespace is hostNetwork (wg-hub-agent, the hub helpers), which NetworkPolicy
+# never governs. A future pod-networked workload needs both address families
+# (see beacon's unpublished networkpolicy.yaml). Effective restriction for the
+# hostNetwork metrics ports: hub-port-wall.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: wg-portal
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {} # intra-namespace

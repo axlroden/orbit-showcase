@@ -1,0 +1,162 @@
+# Flux image automation: scan ghcr for new build-<n> tags and write the newest
+# into the marked deployment image lines, committing back to git.
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: nova
+  namespace: flux-system
+spec:
+  image: ghcr.io/example-org/nova
+  # Fallback poll; CI pings the flux-webhook Receiver for instant scans.
+  interval: 2m
+  secretRef:
+    name: ghcr-scan
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: beacon
+  namespace: flux-system
+spec:
+  image: ghcr.io/example-org/beacon
+  interval: 2m
+  secretRef:
+    name: ghcr-scan
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: almanac
+  namespace: flux-system
+spec:
+  # almanac-site, not almanac: the old package was hand-pushed and not
+  # repo-linked, so the repo's GITHUB_TOKEN cannot push to it.
+  image: ghcr.io/example-org/almanac-site
+  interval: 2m
+  secretRef:
+    name: ghcr-scan
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: comet
+  namespace: flux-system
+spec:
+  image: ghcr.io/example-org/comet
+  interval: 2m
+  secretRef:
+    name: ghcr-scan
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: comet
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: comet
+  filterTags:
+    pattern: '^build-(?P<num>[0-9]+)$'
+    extract: '$num'
+  policy:
+    numerical:
+      order: asc
+---
+# liftoff: build-<n> tags from ci.yml `image`; the setter is on both containers
+# in liftoff's unpublished deployment.yaml (app and samba sidecar).
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: liftoff
+  namespace: flux-system
+spec:
+  image: ghcr.io/example-org/liftoff
+  interval: 2m
+  secretRef:
+    name: ghcr-scan
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: liftoff
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: liftoff
+  filterTags:
+    pattern: '^build-(?P<num>[0-9]+)$'
+    extract: '$num'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: nova
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: nova
+  filterTags:
+    pattern: '^build-(?P<num>[0-9]+)$'
+    extract: '$num'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: beacon
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: beacon
+  filterTags:
+    pattern: '^build-(?P<num>[0-9]+)$'
+    extract: '$num'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: almanac
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: almanac
+  filterTags:
+    pattern: '^build-(?P<num>[0-9]+)$'
+    extract: '$num'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: apps
+  namespace: flux-system
+spec:
+  interval: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  git:
+    checkout:
+      ref:
+        branch: master
+    commit:
+      author:
+        name: flux-image-bot
+        email: flux@example.com
+      # Static: .Changed has no .Images field; the diff is in the commit anyway.
+      messageTemplate: 'chore(images): automated image update [skip ci]'
+    push:
+      branch: master
+  update:
+    path: ./apps
+    strategy: Setters

@@ -1,0 +1,42 @@
+# The three reference apps. Each is its own Kustomization, as in production:
+# a broken manifest in one stops that app and nothing else.
+---
+# A stateless web app behind Traefik with a cert-manager certificate.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: demo-web
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-configs
+    - name: local-policies
+  path: ./clusters/local/apps/web
+  wait: true
+---
+# A CloudNativePG-backed app: single instance, WAL and base backups to S3.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: demo-notes
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-configs
+    - name: local-s3
+    - name: local-policies
+  path: ./clusters/local/apps/notes
+  wait: true
+---
+# A CronJob that probes the web app from its own namespace.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: demo-link-check
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: demo-web
+    - name: local-policies
+  path: ./clusters/local/apps/link-check
+  wait: true

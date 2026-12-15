@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: ghcr-pull
+    namespace: wg-portal
+type: kubernetes.io/dockerconfigjson
+stringData:
+    .dockerconfigjson: ENC[AES256_GCM,data:0Ns=,iv:WMWuu5GWyf9+AaCv9Q0IoVuBqrSSSEdSTyB9Ef/JD7w=,tag:sDAiWk+BSWcBNS3wtMl0Mg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBJWi9OMmV1MVhtVzFFa0xh
+            K3BxRkwybXhZK2lLODZoU2I3OUpJZnFoVTFBCmFrcVpYL2xtZVFFbUlVZDJsY1pI
+            c01EdDJzcEo1UlczdytTU29ONnVac1UKLS0tIDBEbml0RUhMVklYNEtJMHlJejFS
+            RWlZRjhTU3l2RFVPaGFzSkw0Nm10NU0K2u+FRuaBP7gFjG3taq2Tmu24i184CPlQ
+            ocaLtWmFwmRiZr6DQA0nlqLYfWyeeaXriEsdgv54wvudHBQHN5fPhQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:05Z"
+    mac: ENC[AES256_GCM,data:9xV9manVxWFqX+8b0u5nVqiX2K3EYzwqdvnyt1EbvRiqz4DFH7uyZV1Cz7XFNpwivrIhPYkR/DAgOkIWRsEdIruXL9rrmW0D/vF4/GoQ7n6znGKQwmBsqMUTXPy/gcWQW2aCJYc9v2nIMg4VcxLhr9BtTvk8aAWNhB7jDSPUfC4=,iv:3LJVOCH8mYFqUJJtDM+rAABePey5VLJkTqnPQal3GFM=,tag:9I8/pcteDdtFIk+bZQeldQ==,type:str]
+    version: 3.13.3

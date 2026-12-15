@@ -1,0 +1,36 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-readiness-probe
+  annotations:
+    policies.kyverno.io/title: Long-running workloads have a readiness probe
+    policies.kyverno.io/category: Workload Hygiene
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Every container of a Deployment, StatefulSet or DaemonSet defines a readinessProbe,
+      so a rollout waits for the new pod and a Service stops sending traffic to
+      one that is not ready. Jobs and bare pods are exempt: they are not long-running.
+spec:
+  validationActions:
+  - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - apps
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - deployments
+      - statefulsets
+      - daemonsets
+  validations:
+  - expression: >-
+      object.spec.template.spec.containers.all(c, has(c.readinessProbe))
+    message: >-
+      Every container of a long-running workload must define a readinessProbe.

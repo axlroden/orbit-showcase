@@ -1,0 +1,95 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: loki
+  namespace: monitoring
+spec:
+  interval: 30m
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: loki
+    namespace: flux-system
+  values:
+    deploymentMode: SingleBinary
+    # Must pair with rulerConfig.storage.local.directory: /rules + tenant "fake".
+    sidecar:
+      rules:
+        folder: /rules/fake
+    loki:
+      auth_enabled: false
+      # Ruler rules are local (git-reviewed, unit-tested), not S3: SingleBinary has
+      # no replicas to shard across. directory /rules + sidecar folder /rules/fake
+      # is load-bearing: Loki reads <directory>/<tenant>/ (auth_enabled false ->
+      # "fake"); with the default folder the ruler silently loads nothing.
+      # ruler.directories renders no ConfigMap in SingleBinary mode.
+      rulerConfig:
+        alertmanager_url: http://alertmanager.monitoring.svc.cluster.local:9093
+        enable_api: true
+        storage:
+          type: local
+          local:
+            directory: /rules
+      commonConfig:
+        replication_factor: 1
+      storage:
+        type: s3
+        bucketNames:
+          chunks: loki
+          ruler: loki
+          admin: loki
+        s3:
+          endpoint: http://garage.garage.svc.cluster.local:3900
+          region: garage
+          s3ForcePathStyle: true
+          insecure: true
+      schemaConfig:
+        configs:
+          - from: "2026-01-01"
+            store: tsdb
+            object_store: s3
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+      # 336h, not 168h: the RADIUS off-tunnel gate observes a 7-day window, which
+      # at 168h is the same length as retention and so can never be read whole
+      # (expired data looks like a clean fleet). Does not recover already-expired data.
+      limits_config:
+        retention_period: 336h
+        ingestion_rate_mb: 4
+        ingestion_burst_size_mb: 8
+        max_query_series: 500
+        reject_old_samples: true
+        reject_old_samples_max_age: 24h
+      compactor:
+        retention_enabled: true
+        delete_request_store: s3
+    singleBinary:
+      replicas: 1
+      persistence:
+        enabled: true
+        storageClass: local-path
+        size: 5Gi
+      extraEnvFrom:
+        - secretRef:
+            name: loki-s3
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          memory: 768Mi
+    read: {replicas: 0}
+    write: {replicas: 0}
+    backend: {replicas: 0}
+    gateway: {enabled: false}
+    lokiCanary: {enabled: false}
+    test: {enabled: false}
+    chunksCache: {enabled: false}
+    resultsCache: {enabled: false}
+    monitoring:
+      selfMonitoring:
+        enabled: false
+        grafanaAgent:
+          installOperator: false

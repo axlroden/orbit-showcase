@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nix-builder-config
+  namespace: builder
+data:
+  REF: master
+  ATTRS: |
+    nixosConfigurations.target.config.system.build.toplevel
+    nixosConfigurations.lab.config.system.build.toplevel
+  ATTIC_ENDPOINT: "http://attic.attic.svc.cluster.local:8080"
+  ATTIC_CACHE: meridian

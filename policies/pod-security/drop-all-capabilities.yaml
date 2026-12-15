@@ -1,0 +1,49 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: drop-all-capabilities
+  annotations:
+    policies.kyverno.io/title: Containers drop ALL capabilities
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Every container must drop ALL Linux capabilities and add back only what it
+      needs. The runtime default set still includes NET_RAW and others a workload
+      rarely needs.
+spec:
+  validationActions:
+  - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+  autogen:
+    podControllers:
+      controllers:
+      - deployments
+      - statefulsets
+      - daemonsets
+      - jobs
+      - cronjobs
+  variables:
+  - name: containers
+    expression: >-
+      object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers
+      : [])
+  validations:
+  - expression: >-
+      variables.containers.all(c, has(c.securityContext) && has(c.securityContext.capabilities)
+      && has(c.securityContext.capabilities.drop) && c.securityContext.capabilities.drop.exists(d,
+      d.upperAscii() == 'ALL'))
+    message: >-
+      Every container must set securityContext.capabilities.drop to include ALL.

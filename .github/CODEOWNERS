@@ -1,0 +1,12 @@
+# Replace with the repository owner's handle when publishing. Rules are matched
+# last-wins; everything needs the owner, and the paths whose failure cuts off
+# cluster access or exposes secrets are listed explicitly so they are never
+# merged by accident.
+*                          @axlroden
+/clusters/                 @axlroden
+/talos/                    @axlroden
+/terraform/                @axlroden
+/secrets/                  @axlroden
+/.sops.yaml                @axlroden
+/.github/workflows/        @axlroden
+/hack/ci/                  @axlroden

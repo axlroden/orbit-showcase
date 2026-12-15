@@ -1,0 +1,26 @@
+# Box-log push (meridian Alloy -> https://loki.fleet/loki/api/v1/push) via
+# Traefik, not a NodePort: NodePort DNAT does not catch the wg0 node IP, while
+# Traefik's :443 hostPort is reachable over the tunnel. Push path only (query API
+# not exposed); gateway-allow limits it to the WG subnets 10.15.0.0/24 and 10.15.1.0/24. Default
+# cert: loki.fleet has no public cert and Alloy skips verification inside the tunnel.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: loki-tunnel
+  namespace: monitoring
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-gateway-allow@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: loki.fleet
+      http:
+        paths:
+          - path: /loki/api/v1/push
+            pathType: Prefix
+            backend:
+              service:
+                name: loki
+                port:
+                  number: 3100

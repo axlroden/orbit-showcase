@@ -1,0 +1,55 @@
+# Defaults for every Flux Kustomization rendered by a parent (apps/,
+# infrastructure/controllers/, infrastructure/configs/). The parent includes
+# this component, so each child ks.yaml states only what is specific to it:
+# path, dependsOn, wait, healthChecks.
+#
+# These are OVERRIDES, not fallbacks: the patch wins over the child's own
+# value, so only fields that are the same for every child belong here. A
+# child that needs a different value gets a `patches:` entry in its parent
+# kustomization.yaml, which kustomize applies after this component (zammad's
+# timeout in apps/kustomization.yaml is the one example). wait stays in the
+# child because it differs by design: runner pools and zammad do not block
+# the wave, everything else does.
+#
+# Applied at kustomize build time, not through Flux's spec.patches, so
+# `kustomize build apps` on a laptop and in CI renders exactly what Flux
+# applies. JSON6902 rather than a strategic-merge document on purpose: a
+# patch file that itself reads as a Flux Kustomization would be counted by
+# the entrypoint derivation (the unpublished kustomize-entrypoints check), which reads
+# /spec/sourceRef from this file for children that carry none.
+#
+# interval 1h, not 30m: a source or spec change reconciles immediately, so
+# the interval is only the drift-correction sweep. retryInterval 2m keeps the
+# dependsOn wave the unpublished AGENTS.md describes the same shape as before. timeout 5m
+# bounds the health check of a wait: true child; the Flux default is the
+# interval, an hour.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+    patch: |-
+      - op: add
+        path: /spec/sourceRef
+        value:
+          kind: GitRepository
+          name: flux-system
+      - op: add
+        path: /spec/interval
+        value: 1h
+      - op: add
+        path: /spec/retryInterval
+        value: 2m
+      - op: add
+        path: /spec/timeout
+        value: 5m
+      - op: add
+        path: /spec/prune
+        value: true
+      - op: add
+        path: /spec/decryption
+        value:
+          provider: sops
+          secretRef:
+            name: sops-age

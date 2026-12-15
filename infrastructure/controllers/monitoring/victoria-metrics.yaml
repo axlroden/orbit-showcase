@@ -1,0 +1,400 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vm
+  namespace: monitoring
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: victoria-metrics-single
+    namespace: flux-system
+  values:
+    server:
+      # 12 months: box monitoring replaces Zabbix, whose value was long-horizon capacity/WAN trends.
+      retentionPeriod: "12" # months
+      persistentVolume:
+        enabled: true
+        storageClass: local-path
+        # ~12mo at 30s scrape; local-path PVCs are not expandable, so grow this early.
+        size: 40Gi
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          # 768Mi was OOMKilled 2026-11-03T17:54Z with a normal working set of 744-762Mi. Monitoring OOMs
+          # page as MonitoringContainerOOMKilled (vmalert.yaml).
+          memory: 1536Mi
+      # VM reads promscrape.config once at startup: without this, scrape changes are silently ignored until a restart.
+      extraArgs:
+        promscrape.configCheckInterval: 30s
+      # nova's /metrics needs NOVA_METRICS_TOKEN (it publishes the fleet tunnel map). Reuses
+      # mktxp-secret/nova-token, the same value, rather than a third copy.
+      extraVolumes:
+        - name: nova-metrics-token
+          secret:
+            secretName: mktxp-secret
+            items:
+              - key: nova-token
+                path: nova-token
+      extraVolumeMounts:
+        - name: nova-metrics-token
+          mountPath: /etc/vm/nova
+          readOnly: true
+      # Embedded scraper instead of a separate vmagent - one binary does both.
+      scrape:
+        enabled: true
+        config:
+          global:
+            scrape_interval: 30s
+          scrape_configs:
+            - job_name: cadvisor
+              scheme: https
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                insecure_skip_verify: true
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+                - target_label: __metrics_path__
+                  replacement: /metrics/cadvisor
+            - job_name: kubelet
+              scheme: https
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                insecure_skip_verify: true
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+            # role: node, not the Service: node-exporter is hostNetwork :9100, and the ClusterIP collapses all
+            # nodes into one flipping series (NodeDiskFilling needs per-node /var).
+            - job_name: node-exporter
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+                # role: node returns the kubelet :10250; rewrite only the port.
+                - source_labels: [__address__]
+                  regex: '([^:]+)(?::\d+)?'
+                  replacement: '$1:9100'
+                  target_label: __address__
+            # kube-router is hostNetwork, metrics on :20245 of every node. role: node for the same reason as
+            # node-exporter: one target per node, and a node whose kube-router is gone shows up == 0
+            # (ScrapeTargetDown) instead of silently dropping out of pod SD. /healthz is liveness only since
+            # v2.12.0, so kube_router_controller_sync_* here is the only sign of a failing NetworkPolicy sync
+            # (KubeRouterSync* in vmalert).
+            - job_name: kube-router
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+                - source_labels: [__address__]
+                  regex: '([^:]+)(?::\d+)?'
+                  replacement: '$1:20245'
+                  target_label: __address__
+            - job_name: kube-state-metrics
+              static_configs:
+                - targets: ["kube-state-metrics.monitoring.svc:8080"]
+            - job_name: traefik
+              static_configs:
+                - targets: ["traefik-metrics.traefik.svc:9101"]
+            # cert-manager: certificate readiness + expiry (CertNotReady and expiry alerts).
+            - job_name: cert-manager
+              static_configs:
+                - targets: ["cert-manager.cert-manager.svc:9402"]
+            - job_name: garage
+              static_configs:
+                - targets: ["garage.garage.svc:3903"]
+            # EVERY namespace with a CNPG cluster must be listed AND the cluster label set: CNPGBackupStale
+            # aggregates max by (cluster), so a missing label lets one DB's fresh backup mask another's stale one.
+            # The unpublished cnpg-scrape-coverage check enforces both.
+            - job_name: cnpg
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [nova, zabbix, support, netbox, keep]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+                  regex: (.+)
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "9187"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+                # CNPGBackupStale's grouping key.
+                - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+                  target_label: cluster
+            # Needs 9187 ingress from monitoring in each listed namespace (zabbix/default-deny-ingress,
+            # nova/nova-db-allow-ingress); kube-router enforces, so deleting one sends the targets up == 0.
+            - job_name: loki
+              static_configs:
+                - targets: ["loki.monitoring.svc:3100"]
+            - job_name: grafana
+              static_configs:
+                - targets: ["grafana.monitoring.svc:80"]
+            # Alertmanager over the ClusterIP (basic auth is on the ingress only). Watchdog's heartbeat does not
+            # prove Slack delivers; this measures the notifier hop.
+            - job_name: alertmanager
+              static_configs:
+                - targets: ["alertmanager.monitoring.svc:9093"]
+            # vmalert send/execution errors: a rule whose expression fails to evaluate never fires,
+            # and Watchdog (vector(1)) cannot catch that.
+            - job_name: vmalert
+              static_configs:
+                - targets: ["vmalert.monitoring.svc:8880"]
+            # nova-api metrics, one target per replica by pod SD: through the ClusterIP each scrape hit a
+            # random replica, so per-replica counters interleaved into one series. Rules that read a
+            # value every replica exports aggregate away instance/pod. RADIUS is nova-radius, not scraped here.
+            # NovaAPIDeploymentDegraded reads kube-state-metrics, not this.
+            - job_name: nova
+              metrics_path: /metrics
+              # 401 = token drifted from nova's NOVA_METRICS_TOKEN; 503 = nova has no token set.
+              bearer_token_file: /etc/vm/nova/nova-token
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [nova]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: nova-api
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "8080"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+            # helpdesk-agent (the unpublished helpdesk-agent app, ticket): metrics on :9090, no auth, by pod SD because the
+            # port is deliberately not on the Service. Scaled to zero it has no target, so HelpdeskWorkerDown
+            # reads kube-state-metrics, not `up`. netpol: helpdesk-agent's unpublished networkpolicy.yaml admits this scrape.
+            - job_name: helpdesk-agent
+              metrics_path: /metrics
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [support]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: helpdesk-agent
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "9090"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+            # ci-watch (see ci-watch.yaml). No auth: GITHUB_TOKEN lives only inside the pod.
+            - job_name: ci-watch
+              metrics_path: /metrics
+              static_configs:
+                - targets: ["ci-watch.monitoring.svc:9465"]
+            # ARC: the controller and one listener per runner scale set, :8080 (actions-runners
+            # release.yaml). Pod SD because listeners are recreated with new names.
+            - job_name: arc
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces: { names: [actions-runner-system] }
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "8080"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+                  target_label: component
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+            # mktxp via pod SD, not a static target: it is scaled to 0 by design, and a static target
+            # would be a permanent up==0 (ScrapeTargetDown).
+            - job_name: mktxp
+              metrics_path: /metrics
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [monitoring]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: mktxp
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "49090"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+            # CoreDNS (cluster DNS, both Deployments) by pod SD on :9153. Until 2026-11-03 nothing
+            # scraped it, so the 2026-11-02 upstream timeouts were only visible in pod logs. Feeds
+            # coredns_forward_responses_total (rcode SERVFAIL = upstream failed) and the
+            # coredns_forward_request_duration_seconds histogram (upstream latency).
+            - job_name: coredns
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [kube-system]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_k8s_app]
+                  regex: kube-dns
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_name]
+                  regex: metrics
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+                - source_labels: [__meta_kubernetes_pod_node_name]
+                  target_label: node
+            # dnsdist per-backend counters via the metrics-proxy sidecar (dnsdist's own webserver is
+            # loopback and keyed), and the filter's own dnsdist_filter_* gauges. Feeds the Dnsdist* rules.
+            # Hub 2's pair (app dnsdist-2, ticket) is scraped by the same job.
+            # Per pod, not via the Service: with two replicas a Service scrape lands on either one, so a
+            # pod serving unfiltered would show up only every other scrape.
+            - job_name: dnsdist
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [dnsfilter]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: dnsdist(-2)?
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_name]
+                  regex: metrics
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+                - source_labels: [__meta_kubernetes_pod_node_name]
+                  target_label: node
+            # (The wg-portal scrape job was removed with wg-portal at 0, ticket window 2: a dead target trips ScrapeTargetDown.)
+            # nova's wg-hub-agent (O2): hub pod on :9586 (hub 2, app wg-hub-agent-hub-2, agent_role hub-2: ticket),
+            # node DaemonSet on :9587. Its wireguard_*
+            # series (same names as wg-portal's) feed WireGuardPeerStale; vmalert selects job=wg-hub-agent.
+            # hostNetwork, so the target is the node IP. Feeds WgHubAgent* in vmalert.
+            - job_name: wg-hub-agent
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [wg-portal]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: wg-hub-agent-(hub|hub-2|node)
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: wg-hub-agent-(.*)
+                  target_label: agent_role
+                - source_labels: [__meta_kubernetes_pod_container_port_name]
+                  regex: metrics
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_node_name]
+                  target_label: node
+            # Flux controllers by pod SD (no Service): reconcile activity only. Ready conditions come from
+            # kube-state-metrics gotk_resource_info.
+            - job_name: flux
+              metrics_path: /metrics
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [flux-system]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_part_of]
+                  regex: flux
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "8080"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  target_label: controller
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+            # li-collector stranger counter: datagrams from non-enrolled sources; should stay 0
+            # (LICollectorStrangerDatagrams).
+            - job_name: li-collector
+              static_configs:
+                - targets: ["li-collector-metrics.nova.svc:9464"]
+            # probe_success per in-cluster URL via blackbox-exporter (relabel swaps __address__ to the exporter).
+            - job_name: blackbox-http
+              metrics_path: /probe
+              params:
+                module: [http_2xx]
+              static_configs:
+                - targets:
+                    - http://nova-api.nova.svc.cluster.local/healthz
+                    - http://beacon.beacon.svc.cluster.local/
+                    - http://glitchtip.glitchtip.svc.cluster.local/_health/
+              relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - target_label: __address__
+                  replacement: blackbox-exporter.monitoring.svc:9115
+            # GlitchTip ingest path probed from a pod address: 405 = GlitchTip answered (POST-only endpoint);
+            # 403 = the Traefik allowlist is dropping every SDK (GlitchTipIngestBlocked).
+            - job_name: blackbox-http-405
+              metrics_path: /probe
+              params:
+                module: [http_405]
+              static_configs:
+                - targets:
+                    - https://glitchtip.example.com/api/1/envelope/
+              relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - target_label: __address__
+                  replacement: blackbox-exporter.monitoring.svc:9115
+            # Control probe: the UI must be REFUSED from a pod address (GlitchTipUINotRestricted).
+            - job_name: blackbox-http-403
+              metrics_path: /probe
+              params:
+                module: [http_403]
+              static_configs:
+                - targets:
+                    - https://glitchtip.example.com/
+              relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - target_label: __address__
+                  replacement: blackbox-exporter.monitoring.svc:9115
+            # Home lab host liveness by proxy (HomeLabHostDown): the PVE host is unroutable, so probe Forgejo
+            # on tower (VM 907 behind cloudflared), which dies with the host. If Forgejo leaves tower or
+            # git.example.org is repointed, move this probe in the same commit.
+            - job_name: blackbox-homelab
+              metrics_path: /probe
+              params:
+                module: [http_2xx]
+              static_configs:
+                - targets:
+                    - https://git.example.org/
+              relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - target_label: __address__
+                  replacement: blackbox-exporter.monitoring.svc:9115
+            # Ruckus vSZ reachability from a pod address (RuckusVszUnreachable, ticket). The vSZ allowlist
+            # (the unpublished ruckus-vsz-front.md) admits node IPs only; this fails when the node running the exporter
+            # is not admitted, or the controller is down. nova's wifi poller and AP monitoring depend on it.
+            - job_name: blackbox-vsz
+              metrics_path: /probe
+              params:
+                module: [http_vsz]
+              static_configs:
+                - targets:
+                    - https://203.0.113.11:8443/
+              relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - target_label: __address__
+                  replacement: blackbox-exporter.monitoring.svc:9115
+    rbac:
+      create: true

@@ -1,0 +1,12 @@
+# Outline wiki database on nova-db (owner = the managed outline role); it runs
+# its own migrations as owner.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: outline
+  namespace: nova
+spec:
+  name: outline
+  owner: outline
+  cluster:
+    name: nova-db

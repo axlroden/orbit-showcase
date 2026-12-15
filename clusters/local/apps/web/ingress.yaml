@@ -1,0 +1,25 @@
+# cert-manager's ingress-shim reads the annotation and creates the
+# Certificate; the issuer is the self-signed stand-in (clusters/local/configs).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: demo-web
+  annotations:
+    cert-manager.io/cluster-issuer: demo-selfsigned
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [web.demo.localhost]
+      secretName: web-tls
+  rules:
+    - host: web.demo.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  name: http

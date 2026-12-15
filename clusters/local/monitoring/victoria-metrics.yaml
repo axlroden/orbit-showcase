@@ -1,0 +1,107 @@
+# The metrics store, with its embedded scraper: one binary, as in production
+# (infrastructure/controllers/monitoring). The demo keeps 7 days on 2Gi and
+# scrapes the platform's own components plus the CloudNativePG instance.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vm
+  namespace: monitoring
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: victoria-metrics-single
+    namespace: flux-system
+  values:
+    server:
+      retentionPeriod: 7d
+      persistentVolume:
+        enabled: true
+        storageClass: local-path
+        size: 2Gi
+      resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { memory: 512Mi }
+      # The chart's defaults set none of this and the namespace enforces
+      # `restricted`, so the StatefulSet's pod would be refused.
+      podSecurityContext:
+        enabled: true
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      securityContext:
+        enabled: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      scrape:
+        enabled: true
+        config:
+          global:
+            scrape_interval: 30s
+          scrape_configs:
+            - job_name: kubelet
+              scheme: https
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                insecure_skip_verify: true
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+            - job_name: cadvisor
+              scheme: https
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                insecure_skip_verify: true
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+                - target_label: __metrics_path__
+                  replacement: /metrics/cadvisor
+            - job_name: kube-state-metrics
+              static_configs:
+                - targets: ["kube-state-metrics.monitoring.svc:8080"]
+            - job_name: traefik
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [traefik]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "9101"
+                  action: keep
+            - job_name: cert-manager
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [cert-manager]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "9402"
+                  action: keep
+            # The `cluster` label is what backup-staleness alerts group by in
+            # production; keep it so a demo query reads the same.
+            - job_name: cnpg
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [demo-db]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+                  regex: (.+)
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "9187"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+                  target_label: cluster

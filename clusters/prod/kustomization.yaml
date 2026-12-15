@@ -1,0 +1,12 @@
+# The Flux entrypoint for the EU cluster (gotk-sync.yaml points the root
+# Kustomization `flux-system` here). Explicit list, so a stray yaml in this
+# directory is not silently applied as cluster state.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-system
+  - infrastructure.yaml
+  - policies.yaml
+  - apps.yaml
+  - image-automation.yaml
+  - notifications.yaml

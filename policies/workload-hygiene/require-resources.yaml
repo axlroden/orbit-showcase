@@ -1,0 +1,50 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-resources
+  annotations:
+    policies.kyverno.io/title: CPU and memory requests, memory limit
+    policies.kyverno.io/category: Workload Hygiene
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Every container requests CPU and memory and sets a memory limit. Requests
+      drive scheduling on the three nodes; the memory limit stops one pod from taking
+      the node down. There is deliberately no CPU limit requirement: it only throttles.
+spec:
+  validationActions:
+  - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+  autogen:
+    podControllers:
+      controllers:
+      - deployments
+      - statefulsets
+      - daemonsets
+      - jobs
+      - cronjobs
+  variables:
+  - name: containers
+    expression: >-
+      object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers
+      : [])
+  validations:
+  - expression: >-
+      variables.containers.all(c, has(c.resources) && has(c.resources.requests)
+      && has(c.resources.requests.cpu) && has(c.resources.requests.memory) && has(c.resources.limits)
+      && has(c.resources.limits.memory))
+    message: >-
+      Every container must set resources.requests.cpu, resources.requests.memory
+      and resources.limits.memory.

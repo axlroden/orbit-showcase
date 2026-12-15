@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: s3-root
+    namespace: demo-s3
+type: Opaque
+stringData:
+    ROOT_ACCESS_KEY: ENC[AES256_GCM,data:9Ro40xJgaUVmzojeZA==,iv:Tb5OI1uYqy5PhJ1HlbJ8n0+btaYjOU7ryTGF7fx2Qqc=,tag:ebPrsQHcFLgm+do6NnHM/g==,type:str]
+    ROOT_SECRET_KEY: ENC[AES256_GCM,data:0029q6DwxIo8wyjfRHvKj0a32y9h/WQp,iv:YOVZ0aa1McR49nSkz3Jz1rpksCogYNxXNdiKQA8xS4s=,tag:JcTtuMP4sWsczLRvUnx44w==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBaNzhSNEh2d2ZCeXFHNFNs
+            N1JHZEdEOS9nWGR2NG1XS05JNFNHck9na0NrCjZHWTdiaG0yNzR6cTZqRFQ2TVF1
+            TTJ2eE9HZ0hXeStMZGhYcEhDZDRVUmcKLS0tIDNRdVlvT1pLUGoySFR0dElXclly
+            TDkyd0Z4bTZCWEY4elQvemJGMmk4SzAKc3Me8aMx0jubbZnlYiyPFk8wtEKXcio0
+            tOX1pFLWwkgpZZdVUFlRrdZZbtxa5KfWdNkQvcw3YtJ4tfWYTMceqw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1yxa9j2tqkft0v8a6x3ddykmehwhry66zt539tsqz8maescsm8acsl0reum
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-14T13:51:16Z"
+    mac: ENC[AES256_GCM,data:N3SgBZ8JGVrLc3MNCZSXKTzYFb/SmOS1CesLK5L/ghXZSrR12JhpPt07fBsOJPFPVrLwqN8hBt9JshoBZXC04r+vWSdfoIHo9NujajDxwCrkyxxBtGAMk+WITh/2js2tQVN/cudnFkuezSFgurXkNxAAc+GFB1NMe1+JuRpfZgw=,iv:WXzmDW/1N6E+GWGtivzjfZRi6c2t9dBhvrgStcbYa8M=,tag:OTo6Q+6GK9RtLofeBa+mgw==,type:str]
+    version: 3.13.3

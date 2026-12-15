@@ -1,0 +1,54 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-non-root
+  annotations:
+    policies.kyverno.io/title: Containers run as non-root
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Every container, init containers included, must run as a non-root user: runAsNonRoot
+      is true on the container, or on the pod and not overridden to false on the
+      container. A root process in a compromised pod owns the container filesystem
+      and every mounted volume.
+spec:
+  validationActions:
+  - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+  autogen:
+    podControllers:
+      controllers:
+      - deployments
+      - statefulsets
+      - daemonsets
+      - jobs
+      - cronjobs
+  variables:
+  - name: podNonRoot
+    expression: >-
+      has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot)
+      && object.spec.securityContext.runAsNonRoot == true
+  - name: containers
+    expression: >-
+      object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers
+      : [])
+  validations:
+  - expression: >-
+      variables.containers.all(c, (has(c.securityContext) && has(c.securityContext.runAsNonRoot))
+      ? c.securityContext.runAsNonRoot == true : variables.podNonRoot)
+    message: >-
+      Every container must set securityContext.runAsNonRoot to true, on the container
+      or on the pod.

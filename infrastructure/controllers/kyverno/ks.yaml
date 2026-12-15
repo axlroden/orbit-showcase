@@ -1,0 +1,11 @@
+# Kyverno admission controller and its CRDs. The policies themselves are a
+# separate Kustomization (clusters/prod/policies.yaml) so they can be
+# suspended without touching the controller.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-kyverno
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/kyverno
+  wait: true

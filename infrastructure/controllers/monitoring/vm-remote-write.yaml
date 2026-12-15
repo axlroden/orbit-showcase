@@ -1,0 +1,47 @@
+# Tunnel ingest for box metrics (Alloy on meridian boxes remote-writes to
+# https://vmetrics.fleet/api/v1/write, label nas_identifier=<box>; see the monitoring README).
+# Via Traefik, not a NodePort: NodePorts are unreachable on the wg0 node IP, Traefik's :443
+# hostPort is not (same as loki-tunnel.yaml). Guards: PathPrefix /api/v1/write only (VM's
+# query/admin API stays unexposed) and gateway-allow (only 10.15.0.0/24 and 10.15.1.0/24), as :443 is also public.
+# TLS uses Traefik's default cert; Alloy skips verification inside the tunnel.
+# Separate Service because the chart's own is headless.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vm-remote-write
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: victoria-metrics-single
+    app.kubernetes.io/instance: vm
+spec:
+  # Select the VM server pods created by the HelmRelease (victoria-metrics.yaml).
+  selector:
+    app.kubernetes.io/name: victoria-metrics-single
+    app.kubernetes.io/instance: vm
+  ports:
+    - name: remote-write
+      port: 8428
+      targetPort: 8428
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vm-tunnel
+  namespace: monitoring
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: traefik-gateway-allow@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: vmetrics.fleet
+      http:
+        paths:
+          - path: /api/v1/write
+            pathType: Prefix
+            backend:
+              service:
+                name: vm-remote-write
+                port:
+                  number: 8428

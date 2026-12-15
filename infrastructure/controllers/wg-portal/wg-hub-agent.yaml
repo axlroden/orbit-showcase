@@ -1,0 +1,358 @@
+# nova's wg-hub-agent. The hub pod ENFORCES wg0 and wg1 (--enforce-hubs=1,101): it reads nova-db, plans
+# what each hub should hold and programs the kernel; a peer the table drops goes on the next pass (the removal
+# budget, floor and two-pass wait were removed in nova#975, build-2952). The node
+# role stays in OBSERVE: it reports routes and changes nothing, because no hub moves while the hub pod is pinned
+# by name. Enforcing it is deferred to the work that moves a hub (it needs NET_ADMIN back and 10.64.0.0/14 in --site-spec;
+# the unpublished wg-hub-cutover-runbook.md step 4c).
+#
+#   wg-hub-agent-hub   one keyed pod for site 1 (wg0 + wg1). Holds the wg-hub-1 Lease, reads nova-db as
+#                      wg_hub_agent_1, mounts wg-hub-1-keys.
+#   wg-hub-agent-hub-2 one keyed pod for site 2 (wg2 + wg3), pinned to node-4. Holds the wg-hub-2
+#                      Lease, reads nova-db as wg_hub_agent_2, mounts wg-hub-2-keys and the site 2 seal key.
+#   wg-hub-agent-node  keyless, on every node. --mode is left at its default (observe). No Secret, no database.
+#
+# DO NOT: set --mode=enforce on the node role without NET_ADMIN and the admin pool in --site-spec (runbook step 4c).
+# Rollback: the Rollback section of the unpublished wg-hub-cutover-runbook.md (set the hub pod back to observe with an empty
+# --enforce-hubs only together with the export and the authority flip back).
+#
+# Metrics: the hub pod serves :9586, the node role :9587 (both hostNetwork on a
+# node that can run both, so they cannot share a port). The port wall
+# (hub-port-wall.yaml) keeps both off the internet.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wg-hub-agent-hub
+  namespace: wg-portal
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wg-hub-agent-node
+  namespace: wg-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wg-hub-agent-hub
+  namespace: wg-portal
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create] # cannot be pinned by name
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [wg-hub-1]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wg-hub-agent-hub
+  namespace: wg-portal
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wg-hub-agent-hub }
+subjects: [{ kind: ServiceAccount, name: wg-hub-agent-hub, namespace: wg-portal }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wg-hub-agent-node
+  namespace: wg-portal
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wg-hub-agent-node
+  namespace: wg-portal
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wg-hub-agent-node }
+subjects: [{ kind: ServiceAccount, name: wg-hub-agent-node, namespace: wg-portal }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: wg-hub-agent-node
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wg-hub-agent-node
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: wg-hub-agent-node }
+subjects: [{ kind: ServiceAccount, name: wg-hub-agent-node, namespace: wg-portal }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wg-hub-agent-hub
+  namespace: wg-portal
+  annotations:
+    # A rotated key, seal key or DSN needs a new process; the agent reads them at start.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  # One pod per site, and it binds a hostNetwork port: Recreate, never two at once.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: wg-hub-agent-hub }
+  template:
+    metadata:
+      labels: { app: wg-hub-agent-hub }
+    spec:
+      serviceAccountName: wg-hub-agent-hub
+      priorityClassName: orbit-critical
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      imagePullSecrets: [{ name: ghcr-pull }]
+      # PINNED BY NAME to the node that holds wg0 (node-2). ticket window 2, runbook
+      # step 4.0; merge just before step 5. Until now this pod had a required podAffinity on
+      # the wg-portal pod; wg-portal goes to 0 at the end of the cutover, which would have
+      # left this pod, and everything anchored on it, Pending at its next restart. The hub
+      # role diffs against its own node's kernel, so it must sit where wg0 is. The agent
+      # creates a missing wg0 itself in enforce, so a moved hub works, BUT nothing follows
+      # the Lease automatically: a hub move is now a PR (this node name, the pollers'
+      # anchors, hub-dns-follow).
+      # Pinned to a node that also runs CI runners (node-2 has no taint); keeping the
+      # keys off runner nodes is open (design section 3). The 30s tolerations are wg-portal's.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: [node-2] }
+      tolerations:
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      containers:
+        - name: agent
+          # nova master 7ebff7d1, build-2952 (nova#975: no removal budget, floor or
+          # two-pass wait). Since build-2946, nova#972: wg_hub_applied.unwanted, for
+          # the console's Applying/Revoking; needs migration 0273, live 2026-11-11).
+          # Since build-2943, nova#971: the staff wall, which
+          # enforces the wg1 tiers in an nftables table wghub_staff_wg1; #917).
+          # Pinned by digest; bump together with the nova repo's
+          # wg-hub-agent-image workflow output. Rollback of the wall: pin
+          # build-2793 back AND `nft delete table ip wghub_staff_wg1` on the hub
+          # node (the table outlives the pod on purpose).
+          image: ghcr.io/example-org/wg-hub-agent:build-2952@sha256:6d0ec787bd1768b708d2fd5d2021545f7b70408c851828fff4c5e9d83535f570
+          # --enforce-hubs=1,101: ENFORCE wg0 (hub id 1, since ticket window 1) and wg1, the staff hub (id 101, window 2,
+          # runbook step 4d). Merge it with wg-portal still running for wg1: the first pass must plan ZERO (wg1 holds 3 peers,
+          # the kernel and nova-db agree). Anything else: revert this line and follow the Rollback section.
+          # Check afterwards that `ip rule show` still has `32700: not from all fwmark 0x4e1f lookup 19999` and no new rule or table
+          # (wg_hubs.route_table = fwmark for hub 101 was set in step 2a).
+          args: ["--role=hub", "--site=1", "--metrics-addr=:9586", "--enforce-hubs=1,101"]
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: NOVA_WG_HUB_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: wg-hub-1-db, key: NOVA_WG_HUB_DATABASE_URL } }
+            - name: NOVA_WG_SEAL_KEY_1
+              valueFrom: { secretKeyRef: { name: wg-hub-1-seal, key: NOVA_WG_SEAL_KEY_1 } }
+          ports:
+            - { name: metrics, containerPort: 9586, protocol: TCP }
+          securityContext:
+            # Root: a capability added in the pod spec only reaches a root process's
+            # effective set (Dockerfile.wg-hub-agent).
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [NET_ADMIN] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          livenessProbe:
+            httpGet: { path: /healthz, port: 9586, host: 127.0.0.1 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - { name: keys, mountPath: /etc/wg-hub/keys, readOnly: true }
+            - { name: cache, mountPath: /var/lib/wg-hub-agent }
+      volumes:
+        - name: keys
+          secret: { secretName: wg-hub-1-keys, defaultMode: 0400 }
+        - name: cache
+          hostPath: { path: /var/lib/wg-hub-agent, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wg-hub-agent-hub-2
+  namespace: wg-portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wg-hub-agent-hub-2
+  namespace: wg-portal
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create] # cannot be pinned by name
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [wg-hub-2]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wg-hub-agent-hub-2
+  namespace: wg-portal
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: wg-hub-agent-hub-2 }
+subjects: [{ kind: ServiceAccount, name: wg-hub-agent-hub-2, namespace: wg-portal }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wg-hub-agent-hub-2
+  namespace: wg-portal
+  annotations:
+    # A rotated key, seal key or DSN needs a new process; the agent reads them at start.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  # One pod per site, and it binds a hostNetwork port: Recreate, never two at once.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: wg-hub-agent-hub-2 }
+  template:
+    metadata:
+      labels: { app: wg-hub-agent-hub-2 }
+    spec:
+      serviceAccountName: wg-hub-agent-hub-2
+      priorityClassName: orbit-critical
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      imagePullSecrets: [{ name: ghcr-pull }]
+      # PINNED BY NAME to node-4, the node that holds wg2 and wg3. Never the hub 1 node: both hubs
+      # bind UDP 51821 and 51822 in the host netns. The label is app: wg-hub-agent-hub-2, NOT wg-hub-agent-hub:
+      # the followers (nova-radius, dnsdist, coredns-offhub ...) select the exact value wg-hub-agent-hub, so this pod
+      # neither anchors them nor trips coredns-offhub's anti-affinity. A hub move is a PR (this node name).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: [node-4] }
+      tolerations:
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      containers:
+        - name: agent
+          # Same image as the hub 1 agent (see its comment); bump both together.
+          image: ghcr.io/example-org/wg-hub-agent:build-2952@sha256:6d0ec787bd1768b708d2fd5d2021545f7b70408c851828fff4c5e9d83535f570
+          # --enforce-hubs=2,102: wg2 (gateways, hub id 2) and wg3 (staff, id 102). enabled = false on the wg_hubs rows
+          # (until ticket step 3) does NOT keep the pod idle: wg_hub_settings_2 does not filter on it, so once the pod
+          # holds its Lease the first pass writes the nft table wghub_staff_wg3 and brings up wg2 (10.15.1.1/24, UDP
+          # 51822) and wg3 (10.16.1.1/24, UDP 51821) on this node with their keys and ZERO peers. Enabling adds the
+          # peers: the first pass must then plan only the probe peer and a lab gateway.
+          args: ["--role=hub", "--site=2", "--metrics-addr=:9586", "--enforce-hubs=2,102"]
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: NOVA_WG_HUB_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: wg-hub-2-db, key: NOVA_WG_HUB_DATABASE_URL } }
+            - name: NOVA_WG_SEAL_KEY_2
+              valueFrom: { secretKeyRef: { name: wg-hub-2-seal, key: NOVA_WG_SEAL_KEY_2 } }
+          ports:
+            - { name: metrics, containerPort: 9586, protocol: TCP }
+          securityContext:
+            # Root: a capability added in the pod spec only reaches a root process's
+            # effective set (Dockerfile.wg-hub-agent).
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [NET_ADMIN] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          livenessProbe:
+            httpGet: { path: /healthz, port: 9586, host: 127.0.0.1 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - { name: keys, mountPath: /etc/wg-hub/keys, readOnly: true }
+            - { name: cache, mountPath: /var/lib/wg-hub-agent }
+      volumes:
+        - name: keys
+          secret: { secretName: wg-hub-2-keys, defaultMode: 0400 }
+        - name: cache
+          hostPath: { path: /var/lib/wg-hub-agent, type: DirectoryOrCreate }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: wg-hub-agent-node
+  namespace: wg-portal
+spec:
+  selector:
+    matchLabels: { app: wg-hub-agent-node }
+  template:
+    metadata:
+      labels: { app: wg-hub-agent-node }
+    spec:
+      serviceAccountName: wg-hub-agent-node
+      priorityClassName: orbit-critical
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      imagePullSecrets: [{ name: ghcr-pull }]
+      # Every node, runner nodes included: this role holds no key and no database role.
+      tolerations:
+        - { operator: Exists }
+      containers:
+        - name: agent
+          image: ghcr.io/example-org/wg-hub-agent:build-2952@sha256:6d0ec787bd1768b708d2fd5d2021545f7b70408c851828fff4c5e9d83535f570
+          # --mode is NOT set: observe is the default and must stay so until O3.
+          args:
+            - --role=node
+            - --metrics-addr=:9587
+            - --site-spec=1=wg0,wg1=10.15.0.0/24,10.16.0.0/24
+            - --site-spec=2=wg2,wg3=10.15.1.0/24,10.16.1.0/24
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+          ports:
+            - { name: metrics, containerPort: 9587, protocol: TCP }
+          # No capabilities while observing: the node role then only dumps links and
+          # routes (unprivileged netlink reads) and asks the API (nova
+          # internal/wghub/agent/node.go - every RouteReplace, RouteDel, LinkDel,
+          # RuleDel and wg Device read is behind Enforce). O3 (--mode=enforce)
+          # MUST add NET_ADMIN back here, or every route write fails EPERM.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 5m, memory: 24Mi }
+            limits: { memory: 96Mi }
+          livenessProbe:
+            httpGet: { path: /healthz, port: 9587, host: 127.0.0.1 }
+            initialDelaySeconds: 30
+            periodSeconds: 30

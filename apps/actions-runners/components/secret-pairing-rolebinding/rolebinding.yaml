@@ -1,0 +1,14 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: secret-pairing
+  # Replaced by each pool's patch; Flux refuses an unpatched build loudly.
+  namespace: actions-runners-POOL
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: secret-pairing
+subjects:
+  - kind: ServiceAccount
+    name: secret-pairing
+    namespace: platform-checks

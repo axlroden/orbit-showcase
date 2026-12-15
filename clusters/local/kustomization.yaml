@@ -1,0 +1,18 @@
+# The entrypoint the demo cluster's root Kustomization `flux-system` reconciles
+# (flux-system/sync.yaml, path ./clusters/local). Production Flux reads
+# ./clusters/prod only, so nothing here can reach it: this directory is not in
+# any prod kustomization.yaml and no prod Flux Kustomization points here.
+#
+# Same chain as production, one layer shorter:
+#   local-sources -> local-storage -> local-controllers -> local-configs
+#                                   -> local-s3 / local-policies / local-monitoring
+#                                   -> demo-web, demo-notes, demo-link-check
+# The bootstrap objects in flux-system/ are NOT listed: they carry the
+# registry address of this run and are applied once by scripts/demo/up.sh.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - components/flux-defaults
+resources:
+  - infrastructure.yaml
+  - apps.yaml

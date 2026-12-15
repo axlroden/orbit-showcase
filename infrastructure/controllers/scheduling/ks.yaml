@@ -1,0 +1,9 @@
+# PriorityClasses. First: workloads below reference them.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-scheduling
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/scheduling
+  wait: true

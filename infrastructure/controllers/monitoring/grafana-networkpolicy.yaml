@@ -1,0 +1,26 @@
+# Grafana answers only its gate and its scraper. Without this any pod in the
+# cluster reached grafana.monitoring.svc and skipped grafana-proxy's ZITADEL
+# login. Checked 2026-11-04, repo and live: the only in-cluster callers are
+# grafana-proxy (--upstream grafana.monitoring.svc:80) and VictoriaMetrics
+# (victoria-metrics.yaml job grafana, up == 1); no Ingress, probe job or other
+# workload names Grafana. The dashboards sidecar reloads over loopback, which
+# no policy filters, and kube-router admits kubelet probes from the pod's own
+# node (keep-backend's probes pass under keep's default-deny the same way).
+#
+# Selects ONLY Grafana's pods. The rest of monitoring has no policy and stays
+# open; a namespace-wide default-deny would cut VM's scrapes and Alertmanager.
+# Port 3000 is the pod port: the Service's 80 is DNAT'd before policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: grafana, app.kubernetes.io/instance: grafana }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: grafana-proxy } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: victoria-metrics-single, app.kubernetes.io/instance: vm } }
+      ports: [{ protocol: TCP, port: 3000 }]

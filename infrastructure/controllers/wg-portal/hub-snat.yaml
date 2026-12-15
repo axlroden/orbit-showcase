@@ -1,0 +1,108 @@
+# wg-hub-snat: egress SNAT for the one public destination site gateways reach
+# through the hub: the Ruckus vSZ (203.0.113.11, cannot carry a WG peer).
+# Scoped to that destination only; the hub must not become general egress.
+#
+# the wg1-node-* rules masquerade staff VPN (10.16.0.0/24) to the three node
+# addresses, tcp 6443 and 50000 ONLY, so a wg1 admin peer reaches the Kubernetes and Talos
+# APIs on every node. Far nodes then see the hub node's address as the source (the hub
+# floats; the node firewall allowlists must follow it). Never widen past those ports: the
+# node firewalls trust the hub node's address for etcd, kubelet and VXLAN too. Rules are
+# also removed on TERM, so a rolling restart briefly drops the vSZ rule too.
+#
+# Also the wg1 (staff) masquerade, 10.16.0.0/24 out of wg0 (O3 prep). wg-portal's
+# PostUp installs the same rule on every start and never removes it, so it survives only
+# until the node reboots, and nothing re-adds it once wg-portal is gone. This is the
+# declared owner. It sits AFTER the PostUp copies (appended), so its packet counter stays 0
+# until those are deleted by hand (the unpublished wg-hub-cutover-runbook.md step 1d).
+#
+# Hub 2: the same rules for wg2 (10.15.1.0/24, hub 10.15.1.1) and wg3 (10.16.1.0/24). Hub 2's
+# client_allowed is 10.15.1.0/24 only and 10.244.0.0/16 stays on hub 1's peer, so everything the cluster sends
+# to a gateway through wg2 (-s 10.244.0.0/16 -o wg2, pods and off-hub nodes arriving over flannel) must leave
+# as 10.15.1.1, or the gateway answers into its hub 1 peer. Scoped by source, not a bare `-o wg2`, so the hub
+# never masquerades arbitrary forwarded traffic. All inert on a node without wg2/wg3.
+#
+# A pod, not Talos machine config: Talos has no declarative iptables hook and
+# wg-portal's PostUp would be undeclared.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: wg-hub-snat
+  namespace: wg-portal
+spec:
+  selector:
+    matchLabels: { app: wg-hub-snat }
+  template:
+    metadata:
+      labels: { app: wg-hub-snat }
+    spec:
+      priorityClassName: orbit-critical
+      hostNetwork: true
+      automountServiceAccountToken: false
+      imagePullSecrets: [{ name: ghcr-pull }]
+      # Every node: a pinned Deployment stayed behind when the hub moved. Every rule is scoped to hub sources
+      # (the 10.15.x.0/24 and 10.16.x.0/24 gateway and staff ranges, or pod sources out of wg2) or to a hub interface,
+      # so all of them are inert off the hubs (no such sources, and no wg0 or wg2 there; the backend
+      # accepts the rule without the interface, as three dead PostUp copies on m92 show).
+      tolerations:
+        - { operator: Exists }
+      containers:
+        - name: snat
+          # infrastructure/images/wg-hub-tools (nf_tables iptables, as flannel and
+          # kube-router use).
+          image: ghcr.io/example-org/wg-hub-tools@sha256:8373894c464800047209f3085e05cfd6886b99e4138bf022a1f93856cfb935a3
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # One rule per line, "comment|spec". Check, then add.
+              RULES="wg-hub-snat-vsz|-s 10.15.0.0/24 -d 203.0.113.11/32
+              wg-hub-snat-vsz2|-s 10.15.1.0/24 -d 203.0.113.11/32
+              wg-hub-snat-wg2-pods|-s 10.244.0.0/16 -o wg2
+              wg-hub-snat-wg2-staff|-s 10.16.1.0/24 -o wg2
+              wg-hub-snat-wg1|-s 10.16.0.0/24 -o wg0
+              wg-hub-snat-wg1-node-ksr|-s 10.16.0.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
+              wg-hub-snat-wg1-node-m92|-s 10.16.0.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
+              wg-hub-snat-wg1-node-umb|-s 10.16.0.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000
+              wg-hub-snat-wg3-node-ksr|-s 10.16.1.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
+              wg-hub-snat-wg3-node-m92|-s 10.16.1.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
+              wg-hub-snat-wg3-node-umb|-s 10.16.1.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000"
+              each() { echo "$RULES" | while IFS='|' read -r c s; do
+                  [ -n "$c" ] && $1 "POSTROUTING $s -m comment --comment $c -j MASQUERADE"; done; }
+              chk() { iptables -t nat -C $1 2>/dev/null; }
+              add() { chk "$1" || iptables -t nat -A $1 || echo "wg-hub-snat: failed to install $1" >&2; }
+              del() { iptables -t nat -D $1 2>/dev/null; }
+              trap 'each del; exit 0' TERM INT
+              while true; do
+                each add
+                sleep 30 & wait $!
+              done
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN"]
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  RULES='wg-hub-snat-vsz|-s 10.15.0.0/24 -d 203.0.113.11/32
+                  wg-hub-snat-vsz2|-s 10.15.1.0/24 -d 203.0.113.11/32
+                  wg-hub-snat-wg2-pods|-s 10.244.0.0/16 -o wg2
+                  wg-hub-snat-wg2-staff|-s 10.16.1.0/24 -o wg2
+                  wg-hub-snat-wg1|-s 10.16.0.0/24 -o wg0
+                  wg-hub-snat-wg1-node-ksr|-s 10.16.0.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
+                  wg-hub-snat-wg1-node-m92|-s 10.16.0.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
+                  wg-hub-snat-wg1-node-umb|-s 10.16.0.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000
+                  wg-hub-snat-wg3-node-ksr|-s 10.16.1.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
+                  wg-hub-snat-wg3-node-m92|-s 10.16.1.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
+                  wg-hub-snat-wg3-node-umb|-s 10.16.1.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000'
+                  echo "$RULES" | while IFS='|' read -r c s; do
+                    iptables -t nat -C POSTROUTING $s -m comment --comment $c -j MASQUERADE || exit 1
+                  done
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 5

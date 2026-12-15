@@ -1,0 +1,19 @@
+# Host-access allowlist entry: the reason is the annotation below. Review it with the
+# manifests of the namespaces, and delete the exception when the need goes away.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: host-access-actions-runners-docker
+  namespace: kyverno
+  annotations:
+    orbit.io/reason: The two docker-in-docker runner pools (actions-runners-orbit-docker, actions-runners-meridian-docker)
+      run a docker daemon as a sidecar, and the ARC chart's dind sidecar is privileged by design. The
+      runner pods are created by the ARC controller per job, so they exist only while a job runs. See
+      apps/actions-runners/base/namespace.yaml for what this pool does and does not confine.
+spec:
+  policyRefs:
+  - name: restrict-privileged
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: namespace-is-a-docker-runner-pool
+    expression: object.metadata.namespace in ['actions-runners-orbit-docker', 'actions-runners-meridian-docker']

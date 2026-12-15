@@ -1,0 +1,21 @@
+name: Improvement
+description: Propose a hardening, a guard or a clearer structure
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The gap
+      description: What is missing or weak today, ideally with a file reference. See the known gaps in SECURITY.md.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would change, and how it can be proven to work and proven able to fail.
+  - type: textarea
+    id: rollback
+    attributes:
+      label: Blast radius
+      description: Which Flux-managed objects change, and how it is undone.

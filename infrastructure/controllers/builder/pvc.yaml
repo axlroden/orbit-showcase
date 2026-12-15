@@ -1,0 +1,16 @@
+# Persistent nix store, seeded once from the image so rebuilds are incremental.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nix-store
+  namespace: builder
+  annotations:
+    # Prune would reseed and cold-rebuild every closure (prune:true + local-path
+    # reclaimPolicy:Delete).
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 40Gi

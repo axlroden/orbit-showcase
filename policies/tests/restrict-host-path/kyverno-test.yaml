@@ -1,0 +1,35 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: restrict-host-path}
+policies: [../../host-access/restrict-host-path.yaml]
+resources: [resources.yaml]
+results:
+- policy: restrict-host-path
+  resources: [good]
+  kind: Pod
+  result: pass
+- policy: restrict-host-path
+  resources: [good-emptydir]
+  kind: Pod
+  result: pass
+- policy: restrict-host-path
+  resources: [bad-pod]
+  kind: Pod
+  result: fail
+- policy: restrict-host-path
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail
+- policy: restrict-host-path
+  resources: [exempt-monitoring]
+  kind: Pod
+  result: skip
+- policy: restrict-host-path
+  resources: [exempt-local-path-storage]
+  kind: Pod
+  result: skip
+- policy: restrict-host-path
+  resources: [bad-in-unlisted-namespace]
+  kind: Pod
+  result: fail
+exceptions: [../../exceptions/monitoring.yaml, ../../exceptions/local-path-storage.yaml]

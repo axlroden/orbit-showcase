@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: orbit-actions-runner-github-app
+    namespace: actions-runners-orbit
+type: Opaque
+stringData:
+    github_app_id: ENC[AES256_GCM,data:XI6hCB4/hqyVbBRxJ+MRcxw4,iv:6JHlKUm0W/GKTf8R4S+otbTILy+f7RGyea2OqdLiXGg=,tag:vm7rjkCEgrkmWm82Cu56xQ==,type:str]
+    github_app_installation_id: ENC[AES256_GCM,data:HaGZv8J+DOhbVAOg66uhEyqAeoZKpWUrRHcHErbFMg==,iv:PAW3PmCTfN0inKRnyGDwC3JUEU74RGLawP6vmoDpMo4=,tag:GwfonyTO7neBTd5F2T7cBg==,type:str]
+    github_app_private_key: ENC[AES256_GCM,data:M+Y2Ir1RKdxbHn1ZFKwA0gTUAU3w1TqbtshA,iv:vMlzWXH5yyto+NX1HsBvCjy2rZqEZ1NaOgbAajf08As=,tag:hPOrbm+K7H5emOv3VTmYNw==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBEVUJmd2lXS1ZxU3NxK1Fm
+            Z3F2KzRCT3ZPSEZYY1lTWTFZeG9TMWg2RUdVCjU1dnlzMnRiNW13dk9CajZQM3VJ
+            WmVzaHp0NWhTT1RzZVRVc0JqZy9tdDgKLS0tIGFOUGR1SkNWa2NNMldvL0l5RGxL
+            MlhaTEprc0lZcExQc29kL204UHVwbXMK96q5BqqWgpKIkRvnAI/VNuewZ2f3UUUT
+            9siJVK1PxDdG/PtdKnIC2wTl9uhY6lJKJwDtWYlX1Zy+dqfgC7donw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:03Z"
+    mac: ENC[AES256_GCM,data:fwcIoIRcU8DGGzfE84QJC6GX5ZhaEaiNCb8JQ8WNOWgEGzSHjioTjJJZvh2jqPo1cx/XNhVjj7lQ3VEv+IS5DEI1h9UVIlTHaZ419JTLuH3sTfd8oe+vNiM/SVR5Na6EVoVkKY0kCmZqr0PMNrcAf0sih8pC71ngj0/4XA0WpZ4=,iv:GlZzcNUWcWHQo36EFJEj1xQjofiJAgkcRZ/s+yYXvh8=,tag:78nBQEovO06O/I/svSanhg==,type:str]
+    version: 3.13.3

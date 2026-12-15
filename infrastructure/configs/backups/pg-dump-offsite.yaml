@@ -1,0 +1,281 @@
+# Off-site logical DB backup: a nightly pg_dump of EVERY database on the cluster,
+# shipped encrypted to B2, last 7 of each kept. A deliberately small, daily DR
+# floor (one file per database: gunzip | psql); point-in-time recovery stays in
+# barman. Dumping every database matters: a nova-only scope once left the IdP and
+# the wiki off-node while the job reported success.
+# An initContainer dumps to an emptyDir; the main container uploads through rclone
+# crypt, so B2 sees only ciphertext.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-dump-offsite
+  namespace: nova
+spec:
+  schedule: "40 3 * * *" # after the 03:30 barman base backup
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 3600
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: pg-dump-offsite
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: dump
+              image: postgres:17.11-alpine@sha256:d4bb0a8c1b7bb2e29f976d099e7bfb9a5d8858cffe9e46b35cd302cd1f1f8168 # must be >= the CNPG server version (17.x)
+              # pg_dump streams; the working set is buffers, not the database.
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 1Gi }
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  # Custom format (-Fc) compresses and restores selectively;
+                  # one self-contained file per database.
+                  #
+                  # The nova dump excludes the DATA of the two big analytics
+                  # tables (radius_acct usage history, guest_samples traffic) so
+                  # B2 stays tiny and bounded regardless of fleet growth. Their
+                  # SCHEMA is still dumped (a restore recreates them empty), and
+                  # their data still lives in barman/Garage on-node. What stays
+                  # in the off-site dump is the operational core needed to resume
+                  # business: hotels, packages, vouchers, sessions, devices,
+                  # users, PMS. To also keep history off-site, drop these flags.
+                  ts="$(date -u +%Y%m%d)"
+
+                  # WAIT for the network path before touching the database.
+                  #
+                  # nova-db carries no NetworkPolicy until 2026-09-07T00:42Z,
+                  # when #208 enforced nova-db-allow-ingress. That
+                  # policy admits this pod - `podSelector: {}` covers every pod
+                  # in namespace nova - but kube-router programs a new pod's IP
+                  # into the allow-set a second or two AFTER the pod is running,
+                  # so the FIRST connection out of a fresh pod is REFUSED by a
+                  # policy that permits it. This job connects immediately, and
+                  # that is the whole failure: the 03:40 run on 2026-09-07 lost
+                  # all three attempts to `connection to server at
+                  # "nova-db-rw.nova" (10.106.35.161), port 5432 failed:
+                  # Connection refused` and shipped no off-site dump.
+                  #
+                  # backoffLimit does not ride this out. Every retry is a NEW
+                  # pod with a NEW IP, so each one re-enters the same race - the
+                  # three attempts burned in 32 seconds, all refused. The retry
+                  # has to happen INSIDE one pod, after its IP is programmed.
+                  #
+                  # Probe with a real authenticated round-trip, not pg_isready:
+                  # pg_isready reports a healthy server through failures this
+                  # job cares about, and here we need proof that the exact path
+                  # the dump uses - this pod, this credential, nova-db-rw:5432 -
+                  # is open. 60s is ~30x the observed delay and well inside
+                  # activeDeadlineSeconds.
+                  i=0
+                  while :; do
+                    if err="$(psql -Atc 'select 1' "$DB_URI" 2>&1 >/dev/null)"; then
+                      break
+                    fi
+                    i=$((i + 1))
+                    if [ "$i" -ge 30 ]; then
+                      echo "FATAL: nova-db-rw unreachable after 60s: $err" >&2
+                      exit 1
+                    fi
+                    sleep 2
+                  done
+                  # An `[ ... ] && echo` here would abort the whole script under
+                  # `sh -eu` on the NORMAL path: when i is 0 the AND-list exits
+                  # non-zero, and -e kills the job before it dumps anything.
+                  if [ "$i" -gt 0 ]; then
+                    echo "nova-db-rw reachable after $i retries"
+                  fi
+
+                  # ENUMERATE, then dump - do not carry a hardcoded list.
+                  #
+                  # A list is right on the day it is written and silently wrong
+                  # afterwards, which is exactly how this job came to hold one
+                  # database of five. Ask the server what exists, and fail loudly
+                  # on anything we have no credential for: the day someone adds a
+                  # database without wiring its dump, this job goes red instead of
+                  # succeeding at a job that no longer covers the cluster.
+                  #
+                  # `postgres` is skipped by name - it is the empty maintenance
+                  # database CNPG creates, owned by no app.
+                  found="$(psql -Atc "select datname from pg_database where datallowconn and not datistemplate and datname <> 'postgres' order by datname" "$DB_URI")"
+                  echo "databases on the cluster: $(echo $found | tr '\n' ' ')"
+
+                  missing=""
+                  for db in $found; do
+                    case "$db" in
+                      nova|outline|zitadel|glitchtip) ;;
+                      *) missing="$missing $db" ;;
+                    esac
+                  done
+                  if [ -n "$missing" ]; then
+                    echo "ERROR: no off-site dump credential for:$missing" >&2
+                    echo "Add its <app>-db-role secret to this CronJob and to the case below." >&2
+                    exit 1
+                  fi
+
+                  # Each co-hosted database is dumped by its OWNER role, whose
+                  # password already exists as the <app>-db-role secret the
+                  # Cluster's managed.roles creates. No superuser is introduced
+                  # for backups: enableSuperuserAccess stays false.
+                  for db in $found; do
+                    case "$db" in
+                      nova)
+                        echo "pg_dump nova -> /work/nova-$ts.dump (excluding heavy history data)"
+                        pg_dump -Fc -f "/work/nova-$ts.dump" \
+                          --exclude-table-data=radius_acct \
+                          --exclude-table-data='guest_samples*' \
+                          "$DB_URI"
+                        ;;
+                      *)
+                        case "$db" in
+                          outline)   PGPASSWORD="$OUTLINE_PW" ;;
+                          zitadel)   PGPASSWORD="$ZITADEL_PW" ;;
+                          glitchtip) PGPASSWORD="$GLITCHTIP_PW" ;;
+                        esac
+                        export PGPASSWORD
+                        echo "pg_dump $db -> /work/$db-$ts.dump"
+                        pg_dump -Fc -f "/work/$db-$ts.dump" \
+                          -h nova-db-rw -p 5432 -U "$db" "$db"
+                        unset PGPASSWORD
+                        ;;
+                    esac
+                  done
+
+                  # Read every dump back before the upload container gets it.
+                  # `pg_restore -f /dev/null` decodes to the END of the archive,
+                  # which is the only form of this check that catches a short
+                  # write: `pg_restore -l` reads the table of contents at the
+                  # FRONT and passes happily on a file that stops halfway. That
+                  # was established against a genuinely truncated dump, not
+                  # assumed - see the header of zabbix-dump-offsite.yaml.
+                  for f in /work/*.dump; do
+                    pg_restore -f /dev/null "$f" >/dev/null \
+                      || { echo "FATAL: $f does not read back to the end" >&2; exit 1; }
+                    echo "verified readable: $f"
+                  done
+                  ls -lh /work/
+              env:
+                - name: DB_URI
+                  valueFrom: { secretKeyRef: { name: nova-db-app, key: uri } }
+                - name: OUTLINE_PW
+                  valueFrom: { secretKeyRef: { name: outline-db-role, key: password } }
+                - name: ZITADEL_PW
+                  valueFrom: { secretKeyRef: { name: zitadel-db-role, key: password } }
+                - name: GLITCHTIP_PW
+                  valueFrom: { secretKeyRef: { name: glitchtip-db-role, key: password } }
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+          containers:
+            - name: upload
+              image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  # THE SAME SCRIPT IN EVERY OFF-SITE DUMP JOB, byte for byte:
+                  # the unpublished offsite-upload-copies check lists the jobs and keeps them
+                  # identical. They live in different namespaces, so one ConfigMap
+                  # cannot serve them; an edit here is made in all of them or the
+                  # suite fails.
+                  export RCLONE_CONFIG_B2_TYPE=s3
+                  export RCLONE_CONFIG_B2_PROVIDER=Other
+                  export RCLONE_CONFIG_B2_ACCESS_KEY_ID="$B2_KEY_ID"
+                  export RCLONE_CONFIG_B2_SECRET_ACCESS_KEY="$B2_APP_KEY"
+                  export RCLONE_CONFIG_B2_ENDPOINT="$B2_ENDPOINT"
+                  # Every rclone call in this script, not just the upload.
+                  # `rclone deletefile` is one PROCESS PER FILE, and each process
+                  # re-checked the bucket, so pruning N dumps cost N HeadBucket
+                  # calls: 17,073 in September, 44% of every transaction on the
+                  # account, which tripped `transaction_cap_exceeded` and stopped
+                  # ALL offsite backups from 09-12. The scoped B2 key cannot
+                  # create buckets anyway, so the check could never help.
+                  export RCLONE_S3_NO_CHECK_BUCKET=true
+                  # One crypt layer, one crypt root and one pg-dumps/ directory for
+                  # every job, so the unpublished offsite-restore.sh all-dumps restores them
+                  # all with no per-job knowledge.
+                  export RCLONE_CONFIG_DST_TYPE=crypt
+                  export RCLONE_CONFIG_DST_REMOTE="b2:$B2_BUCKET"
+                  RCLONE_CONFIG_DST_PASSWORD="$(rclone obscure "$B2_CRYPT_PASSPHRASE")"
+                  RCLONE_CONFIG_DST_PASSWORD2="$(rclone obscure "$B2_CRYPT_SALT")"
+                  export RCLONE_CONFIG_DST_PASSWORD RCLONE_CONFIG_DST_PASSWORD2
+
+                  echo "uploading encrypted dump(s) to b2:$B2_BUCKET/pg-dumps/"
+                  rclone copy /work "dst:pg-dumps" --include "*.dump" \
+                    --stats-one-line --stats 30s
+
+                  # Retention: keep the newest 7 dumps PER DATABASE, for the
+                  # databases THIS RUN WROTE (the prefix before -YYYYMMDD.dump;
+                  # crypt shows decrypted, date-sortable names). Several jobs write
+                  # into pg-dumps/, so a pruner that enumerated the listing would
+                  # delete other jobs' files by a rule they never agreed to, and a
+                  # global "newest 7" would keep a few days of the alphabetically
+                  # last database and delete every copy of the rest.
+                  ls /work/*.dump >/dev/null 2>&1 || { echo "no dumps in /work" >&2; exit 1; }
+                  echo "pruning to last 7 dumps per database"
+                  ls /work/*.dump | sed 's|.*/||; s/-[0-9]\{8\}\.dump$//' | sort -u \
+                    | while read -r db; do
+                    rclone lsf "dst:pg-dumps" | grep "^$db-[0-9]\{8\}\.dump$" \
+                      | sort -r | tail -n +8 | while read -r f; do
+                      echo "  delete $f"
+                      rclone deletefile "dst:pg-dumps/$f"
+                    done
+                  done
+                  echo "offsite upload: done"
+              env:
+                - name: B2_KEY_ID
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_KEY_ID } }
+                - name: B2_APP_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_APP_KEY } }
+                - name: B2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_ENDPOINT } }
+                - name: B2_BUCKET
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_BUCKET } }
+                - name: B2_CRYPT_PASSPHRASE
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_PASSPHRASE } }
+                - name: B2_CRYPT_SALT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_SALT } }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: work
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

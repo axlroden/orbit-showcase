@@ -1,0 +1,284 @@
+# Is every reloader-annotated workload running the config it points at?
+# Reloader only acts on changes made AFTER its annotation exists, so an annotated
+# workload can run older config indefinitely while the annotation makes it read as
+# covered. A restart erases that evidence, so a one-off audit only describes the
+# last power-cycle; this records the comparison every run, in Loki.
+# Two signals. THE MARKER (primary): reloader injects STAKATER_<RESOURCE>_<KIND>
+# into the pod template when it acts; its absence is reported as UNSEEN and does
+# not fail the run, but it survives a restart. THE TIMESTAMP convicts an UNMARKED
+# reference: a ConfigMap written after the process started cannot have been read
+# by it. A marked one is not convicted on time alone - the mtime also moves on a
+# label-only write (Flux re-labels on an ownership move), which Reloader rightly
+# ignores, and its marker already proves Reloader is acting on that reference.
+# Secrets are deliberately not readable here, so Secret-backed references are
+# covered by the marker only, and the run says so every time.
+# Fails the Job; JobFailed in vmalert alerts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reloader-staleness-scripts
+  namespace: monitoring
+data:
+  classify.jq: |
+    # Inputs (all --slurpfile): $wl (workloads), $cm (configmaps), $po (pods).
+    # Output: one JSON object per (workload, reference).
+    
+    def marker($kind; $name):
+      "STAKATER_" + ($name | ascii_upcase | gsub("[-.]"; "_")) + "_" + $kind;
+    
+    def refs($spec):
+      ( [ ($spec.volumes // [])[]
+          | if .configMap then {k:"CONFIGMAP", n:.configMap.name}
+            elif .secret then {k:"SECRET", n:.secret.secretName}
+            else empty end ]
+      + [ (($spec.containers // []) + ($spec.initContainers // []))[]
+          | (.envFrom // [])[]
+          | if .configMapRef then {k:"CONFIGMAP", n:.configMapRef.name}
+            elif .secretRef then {k:"SECRET", n:.secretRef.name}
+            else empty end ]
+      + [ (($spec.containers // []) + ($spec.initContainers // []))[]
+          | (.env // [])[] | (.valueFrom // empty)
+          | if .configMapKeyRef then {k:"CONFIGMAP", n:.configMapKeyRef.name}
+            elif .secretKeyRef then {k:"SECRET", n:.secretKeyRef.name}
+            else empty end ]
+      ) | unique;
+    
+    def lastwrite:
+      ( [ (.metadata.managedFields // [])[] | .time // empty ] | max ) // .metadata.creationTimestamp;
+    
+    ( [ $cm[0].items[] | { key: (.metadata.namespace + "/" + .metadata.name), value: lastwrite } ] | from_entries ) as $cmtime
+    | [ $po[0].items[]
+        | select(.status.phase == "Running")
+        | { ns: .metadata.namespace, labels: (.metadata.labels // {}), start: .status.startTime } ] as $pods
+    | $wl[0].items[]
+    # The same trigger rule as the unpublished reload-coverage check: auto must be "true" (an
+    # explicit "false" is an opt-out), and a scoped `<kind>.reloader.stakater.com/reload`
+    # list counts too.
+    | select( (.metadata.annotations // {}) | to_entries | any(
+        (.key == "reloader.stakater.com/auto" and ((.value | tostring | ascii_downcase) == "true"))
+        or ((.key | endswith("reloader.stakater.com/reload")) and ((.value | tostring) != "")) ) )
+    | . as $w
+    | ($w.metadata.namespace) as $ns
+    | ($w.spec.template.spec) as $spec
+    | ( [ ($spec.containers // [])[] | (.env // [])[] | .name | select(startswith("STAKATER_")) ] ) as $markers
+    | ( $w.spec.selector.matchLabels // {} ) as $sel
+    | ( [ $pods[] | select(.ns == $ns)
+          | . as $p
+          | select( ($sel | to_entries) | map($p.labels[.key] == .value) | all )
+          | .start ] | min ) as $podstart
+    | refs($spec) as $rs
+    | ( if ($rs | length) == 0 then [{k:"NONE", n:"-"}] else $rs end )[]
+    | . as $r
+    | ( $r.k != "NONE" and ( $markers | index(marker($r.k; $r.n)) ) != null ) as $proven
+    | ( if $r.k == "CONFIGMAP" then $cmtime[$ns + "/" + $r.n] else null end ) as $cfg
+    | ( if $podstart == null then null
+        else ($podstart | fromdateiso8601) - (($shift | tonumber) * 3600) end ) as $ps
+    | { ns: $ns, kind: $w.kind, wl: $w.metadata.name,
+        ref: ($r.k + "/" + $r.n),
+        proven: $proven,
+        podstart: $podstart,
+        cfgtime: $cfg,
+        state: (
+          if $r.k == "NONE" then "NO-REFERENCE"
+          elif $ps == null then "NO-POD"
+          # $calib (the calibration pass) convicts on time alone, so it keeps
+          # proving the timestamp comparison works even where every reference
+          # carries a marker.
+          elif $cfg != null and ($cfg | fromdateiso8601) > $ps and ($calib == "1" or ($proven | not)) then "STALE"
+          elif $proven then "PROVEN"
+          else "UNSEEN"
+          end ) }
+  check.sh: |
+    set -eu
+    
+    # Where the jq program lives. The container mounts it at /scripts and sets
+    # nothing; the test suite points this at an extracted copy. Without it the test
+    # harness gets "could not open /scripts/classify.jq", and a run that dies there
+    # still exits non-zero - which is the RIGHT ANSWER FOR THE WRONG REASON, and
+    # indistinguishable from catching a stale workload if you only read the code.
+    SCRIPTS="${SCRIPTS_DIR:-/scripts}"
+    
+    # Scratch in a private dir, not fixed /tmp names: the test runs this script on a
+    # shared host, where concurrent runs overwrote each other's reads. In the pod it
+    # still lands on the /tmp emptyDir.
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    
+    # The whole answer comes out of one pass over three reads. jq does the
+    # classification so the shell never has to parse a timestamp.
+    kubectl get deployments,statefulsets,daemonsets -A -o json > "$work/wl.json"
+    kubectl get configmaps -A -o json                          > "$work/cm.json"
+    kubectl get pods -A -o json                                > "$work/po.json"
+    
+    # A BROKEN READ IS NOT A CLEAN ESTATE. Every failure mode below reports "no
+    # stale workloads", and so does an empty answer, so the floor comes first.
+    total=$(jq '[.items[]] | length' "$work/wl.json")
+    if [ "$total" -lt "${MIN_WORKLOADS:-20}" ]; then
+      echo "FATAL: read only $total workload(s) cluster-wide - this is not the estate it should be," >&2
+      echo "       and 'no stale workloads' from a read like this means nothing." >&2
+      exit 1
+    fi
+    
+    classify() { # classify <shift-hours> <outfile> [calibration:1]
+      jq -c -n --arg shift "$1" --arg calib "${3:-0}" \
+        --slurpfile wl "$work/wl.json" --slurpfile cm "$work/cm.json" --slurpfile po "$work/po.json" \
+        -f "$SCRIPTS/classify.jq" > "$2"
+    }
+    
+    classify 0 "$work/rows.jsonl"
+    annotated=$(jq -s '[.[].wl] | unique | length' "$work/rows.jsonl")
+    if [ "$annotated" -lt 1 ]; then
+      echo "FATAL: not one reloader-annotated workload was found. Either the annotation moved or" >&2
+      echo "       this check is looking in the wrong place; both are worse than a stale pod." >&2
+      exit 1
+    fi
+    
+    count() { jq -s --arg s "$1" '[.[] | select(.state == $s)] | length' "$work/rows.jsonl"; }
+    stale=$(count STALE)
+    
+    echo "== reloader staleness: is each annotated workload running the config it points at?"
+    echo "   $annotated annotated workload(s), $(wc -l < "$work/rows.jsonl" | tr -d ' ') reference(s) examined"
+    echo "   PROVEN $(count PROVEN)  UNSEEN $(count UNSEEN)  STALE $stale  NO-POD $(count NO-POD)  NO-REFERENCE $(count NO-REFERENCE)"
+    
+    # THE CALIBRATION SHIPS WITH THE CHECK AND RUNS EVERY TIME.
+    #
+    # "0 stale" is the same output this produces if the comparison is broken, the
+    # estate unreadable, or a jq path silently renamed. A calibration kept beside
+    # the tool is the only one that gets re-run, so this re-runs the identical
+    # comparison with every pod aged back and requires STALE to become reachable.
+    # It moves numbers in memory and touches nothing.
+    classify "${CALIBRATION_SHIFT_HOURS:-1200}" "$work/calib.jsonl" 1
+    proved=$(jq -s '[.[] | select(.state == "STALE")] | length' "$work/calib.jsonl")
+    if [ "$proved" -lt 1 ]; then
+      echo "FATAL: the calibration pass produced no STALE rows, so this run cannot tell a clean" >&2
+      echo "       estate from a comparison that no longer works. Refusing to report a zero." >&2
+      exit 1
+    fi
+    echo "   calibration: aging every pod back ${CALIBRATION_SHIFT_HOURS:-1200}h turns $proved reference(s) STALE, so the stale path is reachable on today's data"
+    
+    # WHAT THIS CHECK CANNOT SEE, said every run rather than in a document.
+    echo "   scope: a ConfigMap's only mtime is max(managedFields[].time). It moves on ANY owned-field"
+    echo "          change, labels included, so it convicts only UNMARKED references; a marked one is"
+    echo "          trusted to Reloader. A data change while Reloader itself is down is a FLOOR this"
+    echo "          cannot see - it UNDER-reports rather than over-reports."
+    echo "          SECRET references cannot be timestamped at all: this check is deliberately not"
+    echo "          granted read on Secrets, so a secret-backed reference reads PROVEN (reloader has"
+    echo "          demonstrably acted on it) or UNSEEN (it has not, and we cannot say why)."
+    echo "          A process older than its config is a CANDIDATE, not a conviction - some re-read live."
+    
+    jq -rs '.[] | select(.state == "PROVEN")  | "  proven   \(.ns)/\(.wl) \(.ref)"'  "$work/rows.jsonl"
+    jq -rs '.[] | select(.state == "UNSEEN")  | "  unseen   \(.ns)/\(.wl) \(.ref) - reloader has never demonstrably acted on it"' "$work/rows.jsonl"
+    jq -rs '.[] | select(.state == "NO-POD")  | "  no pod   \(.ns)/\(.wl) \(.ref) - annotated with nothing running"' "$work/rows.jsonl"
+    jq -rs '.[] | select(.state == "NO-REFERENCE") | "  no ref   \(.ns)/\(.wl) - annotated and references no ConfigMap or Secret at all"' "$work/rows.jsonl"
+    
+    if [ "$stale" -gt 0 ]; then
+      echo "FAIL: $stale reference(s) whose config was written AFTER the running process started." >&2
+      jq -rs '.[] | select(.state == "STALE") | "  STALE  \(.ns)/\(.wl) \(.ref)  pod started \(.podstart), config last written \(.cfgtime)"' "$work/rows.jsonl" >&2
+      echo "       Reloader only acts on changes that happen AFTER its annotation exists, so an" >&2
+      echo "       annotated workload can sit on config it never read while reading as covered." >&2
+      exit 1
+    fi
+    echo "== every annotated workload started after the config it points at"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reloader-staleness
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: reloader-staleness
+# NO SECRETS: a Secret's mtime needs list on secrets, a grant not worth one
+# timestamp.
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [configmaps, pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: reloader-staleness
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: reloader-staleness
+subjects:
+  - kind: ServiceAccount
+    name: reloader-staleness
+    namespace: monitoring
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: reloader-staleness-check
+  namespace: monitoring
+spec:
+  # Off the hour and off the other checks' phases (cluster-wide list calls).
+  schedule: "07,37 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 300
+      # One attempt; a retry cannot change the answer and delays the alert.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: reloader-staleness-check
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          serviceAccountName: reloader-staleness
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                # Below this a read is a broken read, not a small cluster (~90 workloads).
+                - name: MIN_WORKLOADS
+                  value: "20"
+                # Ages pods in the calibration pass past every real config, so the stale path
+                # is exercised whatever the estate looks like.
+                - name: CALIBRATION_SHIFT_HOURS
+                  value: "1200"
+              command: [sh, /scripts/check.sh]
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 96Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                # Every kubectl read lands in /tmp; the root filesystem is read-only.
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: scripts
+              configMap:
+                name: reloader-staleness-scripts
+            - name: tmp
+              emptyDir: {}

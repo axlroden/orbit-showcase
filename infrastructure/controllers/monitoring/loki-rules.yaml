@@ -1,0 +1,55 @@
+# Loki ruler rules; the rules sidecar picks up the loki_rule label and writes each
+# key into the ruler's tenant directory.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules
+  namespace: monitoring
+  labels:
+    loki_rule: "1"
+data:
+  log-pipeline.yaml: |
+    groups:
+      - name: log-pipeline
+        interval: 1m
+        rules:
+          - alert: LokiReceivingNoLogs
+            # THE LOG PATH'S OWN DEAD-MAN SWITCH, and the one alert that cannot
+            # be written on the metrics side: vmalert can see that Loki is UP,
+            # scraping fine and answering /ready, while nothing has been written
+            # to it for hours. A healthy process with an empty pipeline behind
+            # it is the failure that looks most like everything being well.
+            #
+            # It is also the honest first rule for this ruler, because it proves
+            # the whole path end to end - ingestion, query, rule evaluation and
+            # delivery to Alertmanager - without asserting a policy about whose
+            # errors matter. Those rules should be written by whoever owns the
+            # subsystem, not by whoever wired the ruler.
+            #
+            # KNOWN AND DELIBERATE BLIND SPOT: if Loki itself is down the ruler
+            # is down with it, so this cannot fire. It covers a LIVE Loki with a
+            # dead pipeline. Loki being down is the metrics side's job, and
+            # stating the division here is the point - a self-monitoring rule
+            # that does not say what it cannot see invites the reader to assume
+            # it covers both.
+            #
+            # 30m, because a quiet minute is normal and a quiet half hour is not:
+            # measured 2026-08-24, every job in the cluster writes well inside
+            # that window.
+            expr: |
+              (sum(count_over_time({job=~".+"}[30m])) or vector(0)) == 0
+            for: 10m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Loki has ingested NO log lines cluster-wide for 30 minutes - the log pipeline is dead while Loki itself is answering, so nothing that only logs is being observed"
+
+          - alert: DnsfilterSourceSkipped
+            # Both listbuilder containers build: the init container at pod start, the sidecar after.
+            expr: |
+              sum(count_over_time({namespace="dnsfilter", container=~"listbuilder|listbuilder-init"} |= "SKIPPED SOURCE" [1d])) > 0
+            labels:
+              severity: warning
+            annotations:
+              summary: "the dnsfilter listbuilder skipped a withdrawn (4xx) blocklist source - filtering is running on the remaining lists. Remove the dead source from nova's dnsfilter registry"
+

@@ -1,0 +1,44 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: actions-runner-controller
+  namespace: actions-runner-system
+spec:
+  interval: 30m
+  suspend: false
+  chartRef:
+    kind: OCIRepository
+    name: gha-runner-scale-set-controller
+    namespace: flux-system
+  values:
+    replicaCount: 1
+    # Every scale set's listener serves gha_* metrics on :8080 (queue depth,
+    # busy/idle runners, per-repository job wait and run time), scraped by
+    # VictoriaMetrics job `arc` for the "CI runners" dashboard. Changing this
+    # recreates the listeners; a queued job is picked up by the new one.
+    metrics:
+      controllerManagerAddr: ":8080"
+      listenerAddr: ":8080"
+      listenerEndpoint: "/metrics"
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 256Mi }
+    podSecurityContext:
+      runAsNonRoot: true
+      seccompProfile: { type: RuntimeDefault }
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: { drop: [ALL] }
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values: [node-3, node-4]
+    tolerations:
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule

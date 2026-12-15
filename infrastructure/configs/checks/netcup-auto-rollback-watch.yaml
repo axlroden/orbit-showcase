@@ -1,0 +1,399 @@
+# Auto-rollback for the netcup firewall: a Talos OS cold boot under the v3-peerudp
+# policy locked a node out of all reachability for 10+ minutes and only a manual
+# `netcup-firewall.sh rollback` ended it. This is the standing watcher.
+# Unlike its sibling checks it ACTS: when a node fails both 6443 and 443 for the
+# full SAFETY_WINDOW it calls the same rollback endpoint (PUT userPolicies:[],
+# preserving copiedPolicies), and the Job then FAILS so JobFailed in vmalert
+# reports it. Acting unsupervised is acceptable because rollback only removes a
+# restriction, it can never lock a node out.
+# Probes are in-process TCP retries (no cross-run state, no Loki dependency); TCP
+# because ICMP needs capabilities this cluster does not declare.
+# Node identity is re-checked against the API every run (same preflight()
+# discipline as netcup-firewall.sh): fail closed on identity, fail open (roll
+# back) on reachability.
+# Gap: it runs in the cluster it protects, so losing all three control-plane nodes
+# at once is not recoverable; upgrade one node at a time.
+# NODES/ports are kept in sync by hand with netcup-firewall.sh's NODE map.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: netcup-auto-rollback-watch-nodes
+  namespace: monitoring
+data:
+  # ip:serverId:mac triples; update together with netcup-firewall.sh's NODE map.
+  NODES: "203.0.113.14:100004:aa:b4:fb:2f:b5:ef 203.0.113.15:100002:7a:f2:a7:5c:1c:55 203.0.113.17:100003:26:76:e4:00:fc:8d"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: netcup-auto-rollback-watch
+  namespace: monitoring
+spec:
+  # concurrencyPolicy Forbid: a run still confirming a dark node is never raced by
+  # the next tick.
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 10
+  startingDeadlineSeconds: 60
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      # Keep in step with ACTIVE_DEADLINE_SECONDS below: the script recomputes its
+      # worst-case wall budget and dies FATAL at startup if the deadline cannot cover it
+      # (ORB-NRB-10 asserts the two are equal). The budget must count probe timeouts:
+      # against a filtered port every probe burns its full -w, which is the incident
+      # condition. Raise this together with API_ATTEMPTS or the guard refuses to start.
+      # Nodes are probed in parallel, so it holds regardless of how many are hardened.
+      activeDeadlineSeconds: 420
+      # One attempt; a retry would re-run the whole probe window and delay the
+      # rollback.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: netcup-auto-rollback-watch
+        spec:
+          priorityClassName: orbit-critical
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: watch
+              image: alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              envFrom:
+                - configMapRef:
+                    name: netcup-auto-rollback-watch-nodes
+              env:
+                - name: SCP_BASE
+                  value: https://www.servercontrolpanel.de/scp-core/api
+                - name: SCP_REALM
+                  # Keycloak realm path, NOT under /scp-core (that prefix is REST API only; with
+                  # it the token endpoint answers 401).
+                  value: https://www.servercontrolpanel.de/realms/scp/protocol/openid-connect
+                # The same credential as netcup.sh's token(), scoped into a dedicated Secret; see
+                # netcup-auto-rollback-watch-token-secret-contract.yaml.
+                - name: NETCUP_REFRESH_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: netcup-auto-rollback-watch-token
+                      key: scp_refresh_token
+                # A node must fail BOTH ports continuously for this long. Longer than a normal
+                # NotReady (~2 min) so an ordinary reboot is not mistaken for the lockout.
+                - name: SAFETY_WINDOW_SECONDS
+                  value: "180"
+                - name: PROBE_INTERVAL_SECONDS
+                  value: "15"
+                - name: PROBE_TIMEOUT_SECONDS
+                  value: "5"
+                # Apiserver and Traefik (hostPort 443); both must fail for a probe to count as down.
+                # Not 50000 (apid): ingress-talos-api admits only node addresses, KubeSpan and wg1, so a
+                # probe from a pod on the target node arrives from a pod IP and is dropped.
+                - name: PROBE_PORTS
+                  value: "6443 443"
+                # Every curl carries --max-time API_TIMEOUT_SECONDS; the startup budget guard
+                # counts five of them. An env var so guard and calls cannot drift.
+                - name: API_TIMEOUT_SECONDS
+                  value: "15"
+                # Attempts per API call. One dropped SCP request used to fail the whole run
+                # (10 failed Jobs in 72 minutes from a merely slow upstream). Does not soften
+                # failing closed: after the last attempt silence is still a loud fault. Keep it
+                # small; this absorbs a flaky round trip, not an SCP outage.
+                - name: API_ATTEMPTS
+                  value: "2"
+                # activeDeadlineSeconds counts from the Job's startTime, so scheduling and image
+                # pull eat into it; this is the slack reserved for that.
+                - name: POD_START_HEADROOM_SECONDS
+                  value: "60"
+                # Mirrors jobTemplate.spec.activeDeadlineSeconds above (the script cannot read
+                # the kubelet's field). ORB-NRB-09 proves the assertion fires; ORB-NRB-10 proves
+                # the shipped numbers clear it.
+                - name: ACTIVE_DEADLINE_SECONDS
+                  value: "420"
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  fail() { echo "FATAL: $1" >&2; exit 1; }
+
+                  command -v jq >/dev/null 2>&1 || fail "jq is required"
+                  command -v nc >/dev/null 2>&1 || fail "nc is required"
+
+                  case "${NODES:-}" in
+                    '') fail "NODES is empty - no nodes declared to watch, and an empty declaration protects nothing" ;;
+                  esac
+                  for v in SAFETY_WINDOW_SECONDS PROBE_INTERVAL_SECONDS PROBE_TIMEOUT_SECONDS \
+                           API_TIMEOUT_SECONDS API_ATTEMPTS POD_START_HEADROOM_SECONDS \
+                           ACTIVE_DEADLINE_SECONDS; do
+                    val=$(eval "echo \"\${$v:-}\"")
+                    case "$val" in ''|*[!0-9]*) fail "$v='$val' is not a positive integer" ;; esac
+                    [ "$val" -ge 1 ] || fail "$v=$val is not a floor"
+                  done
+                  case "${PROBE_PORTS:-}" in '') fail "PROBE_PORTS is empty" ;; esac
+
+                  # THE BUDGET GUARD. This job's whole value is one action it
+                  # takes at the far end of a timed loop, so a deadline that
+                  # cannot reach the far end removes the job entirely while
+                  # leaving every symptom of a working one - the Job still
+                  # runs, still logs, still exits, and (with no node hardened)
+                  # still goes green. So the budget is COMPUTED HERE from the
+                  # same numbers the loop uses, and a deadline it does not fit
+                  # inside is FATAL AT STARTUP - loud, on the first tick,
+                  # instead of silent until the outage it was built for.
+                  #
+                  # The term the original sizing missed is probe_cycle: a
+                  # FILTERED port does not refuse the connection, it swallows
+                  # the SYN, so nc sits out its entire -w. One probe attempt
+                  # therefore costs PROBE_TIMEOUT_SECONDS PER PORT, every
+                  # iteration, and only in the failure case - which is why the
+                  # arithmetic looked right against every healthy run.
+                  nports=0
+                  for _p in $PROBE_PORTS; do nports=$((nports + 1)); done
+                  probe_cycle=$((nports * PROBE_TIMEOUT_SECONDS))
+                  # Five API round trips at worst: token, preflight,
+                  # is_hardened, and the rollback's own GET and PUT - each one
+                  # now retried up to API_ATTEMPTS times, and the worst case
+                  # is every attempt burning its full --max-time. The factor
+                  # has to be here: this guard exists precisely because the
+                  # old sizing forgot a multiplier that only appears in the
+                  # failure path, and a retry is exactly such a multiplier.
+                  api_budget=$((5 * API_ATTEMPTS * API_TIMEOUT_SECONDS))
+                  # The loop can overrun the window by at most one sleep plus
+                  # one full probe cycle, because the deadline is only ever
+                  # tested between the two.
+                  budget=$((api_budget + SAFETY_WINDOW_SECONDS + PROBE_INTERVAL_SECONDS + probe_cycle + POD_START_HEADROOM_SECONDS))
+                  [ "$ACTIVE_DEADLINE_SECONDS" -ge "$budget" ] || fail "ACTIVE_DEADLINE_SECONDS=$ACTIVE_DEADLINE_SECONDS is below this run's worst-case wall budget of ${budget}s (${SAFETY_WINDOW_SECONDS}s window + ${PROBE_INTERVAL_SECONDS}s interval + ${probe_cycle}s of probe timeouts across ${nports} port(s) + ${api_budget}s of API round trips + ${POD_START_HEADROOM_SECONDS}s pod-start headroom). The pod would be killed mid-window and THE ROLLBACK WOULD NEVER RUN - this job's only action, silently removed while every run still went green"
+
+                  # Assign, then test. `curl | jq` reports jq's exit code, so a
+                  # curl that died still reaches the -n test as an empty string
+                  # and the message below has to be true of both.
+                  tok_raw=$(printf 'data = "grant_type=refresh_token"\ndata = "client_id=scp"\ndata = "refresh_token=%s"\n' "$NETCUP_REFRESH_TOKEN" \
+                    | curl -sS --config - --max-time "$API_TIMEOUT_SECONDS" -X POST "$SCP_REALM/token") || tok_raw=""
+                  TOKEN=$(printf '%s' "$tok_raw" | jq -r '.access_token // empty' 2>/dev/null) || TOKEN=""
+                  [ -n "$TOKEN" ] || fail "could not exchange the netcup refresh token for an access token - the token endpoint returned no access_token. This job cannot verify or protect anything without one; if the endpoint is up, the refresh token needs rotating"
+
+                  # RETRIES THE TRANSPORT, NOT THE VERDICT. Only a non-zero
+                  # curl exit is retried - a dropped or timed-out request,
+                  # which is the flake this absorbs. An HTTP error document
+                  # exits 0 (curl has no -f here, deliberately, see the shape
+                  # checks in is_hardened below), so a 4xx/5xx is passed
+                  # straight back on the first attempt and the caller's own
+                  # body-shape test decides. Retrying those would turn one
+                  # rejected call into API_ATTEMPTS of them and still end at
+                  # the same answer.
+                  #
+                  # The last attempt's exit status is what the caller sees, so
+                  # an API that stays down fails exactly as loudly as before.
+                  #
+                  # Each attempt is BUFFERED and only a successful one is
+                  # printed. A failed attempt still writes (a timed-out PUT
+                  # prints `000` for -w '%{http_code}', a cut GET a partial
+                  # body), and passing that through let the caller capture
+                  # `000200` for a rollback that worked - reported as
+                  # ROLLBACK-FAILED - or a half-body plus a full one that is
+                  # not JSON, so no rollback was sent at all.
+                  api() {
+                    _try=1
+                    while :; do
+                      _out=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" \
+                        | curl -sS --config - --max-time "$API_TIMEOUT_SECONDS" "$@") \
+                        && { printf '%s' "$_out"; return 0; }
+                      _rc=$?
+                      [ "$_try" -lt "$API_ATTEMPTS" ] || return "$_rc"
+                      echo "  api: attempt $_try of $API_ATTEMPTS failed (curl rc=$_rc), retrying" >&2
+                      _try=$((_try + 1))
+                    done
+                  }
+
+                  # preflight <ip> <serverId> <mac> - refuses (fail CLOSED) if
+                  # the API's own record of this server disagrees with what
+                  # this file declares. Same discipline as
+                  # netcup-firewall.sh's preflight(), same reason: a
+                  # hand-written table was trusted once and applied a
+                  # ruleset to the wrong server (2026-08-23).
+                  preflight() {
+                    info=$(api "$SCP_BASE/v1/servers/$2") || { echo "  $1 ($2): server info request failed - cannot verify identity, refusing to act on this node" >&2; return 1; }
+                    got_ip=$(echo "$info" | jq -r '[.ipv4Addresses[]?.ip] | join(",")')
+                    got_mac=$(echo "$info" | jq -r '.. | objects | .mac? // empty' | head -1)
+                    if [ "$got_ip" != "$1" ]; then
+                      echo "  $1 ($2): PREFLIGHT FAILED - API reports $got_ip, not $1. Refusing to act on this node" >&2; return 1
+                    fi
+                    if [ "$got_mac" != "$3" ]; then
+                      echo "  $1 ($2): PREFLIGHT FAILED - API reports interface $got_mac, not $3. Refusing to act on this node" >&2; return 1
+                    fi
+                    return 0
+                  }
+
+                  # is_hardened <serverId> <mac> -> 0 HARDENED, 1 NOT HARDENED,
+                  # 2 CANNOT TELL. LIVE, every run - never assumed from this
+                  # file, which is exactly the class of staleness that nearly
+                  # caused a second outage tonight (node 3's rollout had
+                  # progressed past what the investigation's own doc said).
+                  #
+                  # THE THIRD STATE IS THE POINT. This used to collapse "the
+                  # API said userPolicies is empty" and "the API did not
+                  # answer" into one `return 1`, whereupon the caller printed
+                  # "not hardened (ACCEPT_ALL) - nothing to protect" - a claim
+                  # it had not observed - and the run exited 0. An SCP outage
+                  # therefore DISARMED THE WATCHER AND LOOKED EXACTLY LIKE A
+                  # GREEN RUN. preflight already treats the same fact, an
+                  # unanswered call about a node, as a loud fault; these two
+                  # read the same API and must not disagree about what silence
+                  # from it means.
+                  #
+                  # curl without -f exits 0 on an HTTP 500, so the check that
+                  # does the work is the SHAPE of the body: userPolicies must
+                  # be present AND an array. `.userPolicies | length` alone
+                  # answers 0 for an error document, which is the same value a
+                  # genuinely unhardened node produces.
+                  is_hardened() {
+                    fw=$(api "$SCP_BASE/v1/servers/$1/interfaces/$2/firewall") || return 2
+                    n=$(printf '%s' "$fw" | jq -r 'if (.userPolicies|type) == "array" then (.userPolicies|length) else error("no userPolicies array") end' 2>/dev/null) || return 2
+                    case "$n" in ''|*[!0-9]*) return 2 ;; esac
+                    [ "$n" -gt 0 ]
+                  }
+
+                  probe_once() { # probe_once <ip> -> 0 if ANY port answers
+                    for port in $PROBE_PORTS; do
+                      nc -z -w "$PROBE_TIMEOUT_SECONDS" "$1" "$port" 2>/dev/null && return 0
+                    done
+                    return 1
+                  }
+
+                  # rollback <serverId> <mac> -> prints the PUT's HTTP code, or
+                  # returns 2 having sent NO PUT AT ALL.
+                  #
+                  # copiedPolicies are netcup's own policies and are carried
+                  # through deliberately: dropping them also drops the outbound
+                  # SMTP block, which is a condition of the service.
+                  # netcup-firewall.sh's rollback says exactly that and does
+                  # the same, and this is the same endpoint with the same body.
+                  #
+                  # This used to read `${copied:-[]}`, which turns a FAILED
+                  # read of the current firewall into a PUT that WIPES those
+                  # policies - a plausible-looking value standing in for an
+                  # answer nobody got, on the one request in this job that
+                  # changes production. An unread firewall is a refusal now.
+                  rollback() {
+                    copied=$(api "$SCP_BASE/v1/servers/$1/interfaces/$2/firewall" \
+                      | jq -c 'if (.copiedPolicies|type) == "array" then [.copiedPolicies[] | {id}] else error("no copiedPolicies array") end' 2>/dev/null) || return 2
+                    case "$copied" in '') return 2 ;; esac
+                    api -X PUT "$SCP_BASE/v1/servers/$1/interfaces/$2/firewall" -H 'Content-Type: application/json' \
+                      -d "{\"userPolicies\":[],\"copiedPolicies\":$copied,\"active\":true}" -o /dev/null -w '%{http_code}'
+                  }
+
+                  # watch_node <ip> <serverId> <mac> -> 0 always (result is
+                  # communicated via the printed line and the touched
+                  # ACTED marker, not the return code - this runs backgrounded
+                  # per node and $() cannot be used to collect a background
+                  # job's own exit status portably).
+                  watch_node() {
+                    ip="$1"; sid="$2"; mac="$3"
+                    if ! preflight "$ip" "$sid" "$mac"; then
+                      echo "PREFLIGHT-FAULT: $ip ($sid) - identity could not be verified against the API; if this node is currently hardened, this job cannot protect it" >&2
+                      echo fault >> "$RESULT_DIR/$sid"
+                      return 0
+                    fi
+                    # `if`, not a bare call, because this script runs under
+                    # -e and is_hardened's non-zero returns are answers, not
+                    # errors. The else branch is where $? is still readable.
+                    if is_hardened "$sid" "$mac"; then hardened=0; else hardened=$?; fi
+                    case "$hardened" in
+                      1)
+                        echo "  $ip ($sid): not hardened (ACCEPT_ALL) - nothing to protect"
+                        return 0 ;;
+                      2)
+                        echo "HARDENING-UNKNOWN: $ip ($sid) - the SCP API returned no usable firewall record, so whether this node is hardened is UNKNOWN. Refusing to record that as 'nothing to protect'; if it IS hardened, this job is not protecting it right now" >&2
+                        echo fault >> "$RESULT_DIR/$sid"
+                        return 0 ;;
+                    esac
+                    echo "  $ip ($sid): HARDENED - watching for $SAFETY_WINDOW_SECONDS s of total unreachability on ports [$PROBE_PORTS]"
+                    # WALL CLOCK, NOT AN ITERATION COUNTER. The counter this
+                    # replaces advanced by PROBE_INTERVAL_SECONDS per pass and
+                    # so measured only the sleeps - while a filtered port makes
+                    # each pass cost the probe timeouts on top. It therefore
+                    # under-reported real elapsed time by ~40% in exactly the
+                    # condition it exists to measure, which is both why the
+                    # deadline was mis-sized and why "180s" was never 180s.
+                    started=$(date +%s)
+                    deadline=$((started + SAFETY_WINDOW_SECONDS))
+                    while :; do
+                      if probe_once "$ip"; then
+                        echo "  $ip ($sid): reachable at +$(($(date +%s) - started))s - watch cleared"
+                        return 0
+                      fi
+                      # Tested AFTER a failed probe, so firing always means a
+                      # probe that both started and failed at or past the
+                      # window - never a window that merely elapsed.
+                      [ "$(date +%s)" -ge "$deadline" ] && break
+                      sleep "$PROBE_INTERVAL_SECONDS"
+                    done
+                    dark=$(($(date +%s) - started))
+                    echo "UNREACHABLE: $ip ($sid) has not answered ports [$PROBE_PORTS] for ${dark}s (>= the ${SAFETY_WINDOW_SECONDS}s safety window). Rolling back to ACCEPT_ALL." >&2
+                    if code=$(rollback "$sid" "$mac"); then :; else
+                      echo "ROLLBACK-FAILED: $ip ($sid) - the current firewall record could not be read, so NO rollback was sent (sending one would have had to invent netcup's own copiedPolicies). THE NODE IS STILL HARDENED AND STILL DARK - a human needs to run 'netcup-firewall.sh rollback $sid' now." >&2
+                      echo fault >> "$RESULT_DIR/$sid"
+                      return 0
+                    fi
+                    case "$code" in
+                      2[0-9][0-9])
+                        echo "AUTO-ROLLED-BACK: $ip ($sid) -> ACCEPT_ALL (HTTP $code). This node's hardening is now OFF and needs deliberate re-application, not just this alert clearing." >&2
+                        echo acted >> "$RESULT_DIR/$sid" ;;
+                      *)
+                        # The code used to be captured and then printed inside
+                        # an unconditional "AUTO-ROLLED-BACK" line. A 500, or
+                        # an empty string from a curl that never connected,
+                        # read to a human as a completed rollback - on the one
+                        # message whose whole job is to tell somebody whether
+                        # they still have to act.
+                        echo "ROLLBACK-FAILED: $ip ($sid) - the rollback PUT returned HTTP '${code:-<no response>}'. THE NODE IS STILL HARDENED AND STILL DARK - a human needs to run 'netcup-firewall.sh rollback $sid' now." >&2
+                        echo fault >> "$RESULT_DIR/$sid" ;;
+                    esac
+                  }
+
+                  RESULT_DIR=$(mktemp -d)
+                  pids=""
+                  for entry in $NODES; do
+                    ip="${entry%%:*}"; rest="${entry#*:}"
+                    sid="${rest%%:*}"; mac="${rest#*:}"
+                    watch_node "$ip" "$sid" "$mac" &
+                    pids="$pids $!"
+                  done
+                  # shellcheck disable=SC2086
+                  wait $pids
+
+                  acted=0
+                  fault=0
+                  for f in "$RESULT_DIR"/*; do
+                    [ -e "$f" ] || continue
+                    case "$(cat "$f")" in
+                      acted) acted=$((acted + 1)) ;;
+                      fault) fault=$((fault + 1)) ;;
+                    esac
+                  done
+
+                  if [ "$acted" -gt 0 ] || [ "$fault" -gt 0 ]; then
+                    echo "FAIL: $acted node(s) auto-rolled-back, $fault node(s) had an unverifiable identity while (possibly) hardened - see above" >&2
+                    exit 1
+                  fi
+                  echo "OK: every hardened node answered within its safety window; nothing acted on"
+              volumeMounts:
+                # mktemp -d needs a writable /tmp and the root filesystem is read-only.
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 256Mi }
+          volumes:
+            - name: tmp
+              emptyDir: {}

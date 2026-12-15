@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: flux-github-webhook-token
+    namespace: flux-system
+stringData:
+    token: ENC[AES256_GCM,data:/YEYnUgRNNFhyw==,iv:dAXl11tSJlhRSVHvvDRL3o8RNmlsOC/Z9HpF13haG9A=,tag:rgWnJisu850RBqObyK3FUA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBxRnhFUS90b3JjcUNmSXF5
+            Z0QvZ3BYUUFyWmpXOHk3Q1N5SmdGbzltc1ZNCndOZ21kdUxHSmNUMWVxUDROSFhL
+            d2ttc2N0Z01DOXRwSjJydk5sRk9FNmMKLS0tIFplTU5DL2I1NnVOTzR0eVR5bWo5
+            aWhuUFd6ajQvYSs1L25wRU53UFdkZkUKVZdKUxF7FQoxVtSo/MfD6LRCwRRkXd5m
+            TnqAm89TCYFMNo36RntE5wy+pCPXfBFeuEoRkaMOeLH4dTSKcyAKag==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:1oYgbge2KbTYsq2Y+AOTT3GQ037oE0xADXznlwHnX2okSOawsvHpkJTHw4OZM+OQE6vw5Jo+6sfMQHn/v80z6jLssOxJ/d9Gf3SUV+58slWgBlDVVCjcDBz9d7vi/q/2d2Heo2OanrTXzLNnQDc3hMFBa7tzENyb9vlweh6CVy0=,iv:7YuOsWrjzDwwzvNo27xQvqXo4gELeAp87IMVJGhI8Do=,tag:vPa3F9wNFis5SqvXdz5aMQ==,type:str]
+    version: 3.13.3

@@ -1,0 +1,113 @@
+# oauth2-proxy in front of Grafana, so grafana.example.com can be public without the internal-allow IP gate.
+# ZITADEL login (auth.example.com, project Acme Infra, role check ON) is the gate: nothing reaches Grafana
+# before a session, so Grafana's own login page and API are not on the internet. ZITADEL web app
+# `grafana-proxy` (Code flow, Basic auth, redirect https://grafana.example.com/oauth2/callback); credentials in
+# grafana-proxy.sops.yaml. --email-domain=* is deliberate, as in ruckus-proxy: the gate is the project's role check.
+# Grafana still does its own ZITADEL OIDC behind this (auto_login, roles from its own app), which is a silent
+# redirect once the proxy's login has made a ZITADEL session.
+# Break-glass when ZITADEL is down: kubectl -n monitoring port-forward svc/grafana 3000:80, then
+# http://localhost:3000/login?disableAutoLogin with the grafana-admin credentials.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana-proxy
+  namespace: monitoring
+  labels: {app: grafana-proxy}
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: grafana-proxy}
+  template:
+    metadata:
+      labels: {app: grafana-proxy}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --provider=oidc
+            - --oidc-issuer-url=https://auth.example.com
+            - --redirect-url=https://grafana.example.com/oauth2/callback
+            - --http-address=0.0.0.0:4180
+            - --upstream=http://grafana.monitoring.svc:80
+            - --email-domain=*
+            - --scope=openid email profile urn:zitadel:iam:org:project:id:381301187208544458:aud
+            - --cookie-secure=true
+            - --cookie-httponly=true
+            - --cookie-samesite=lax
+            - --cookie-expire=8h
+            - --reverse-proxy=true
+            - --skip-provider-button=true
+            - --pass-access-token=false
+            - --ping-path=/oauth2/ping
+          env:
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom: {secretKeyRef: {name: grafana-proxy, key: client-id}}
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: grafana-proxy, key: client-secret}}
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom: {secretKeyRef: {name: grafana-proxy, key: cookie-secret}}
+          ports:
+            - containerPort: 4180
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: {path: /oauth2/ping, port: 4180}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /oauth2/ping, port: 4180}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana-proxy
+  namespace: monitoring
+spec:
+  selector: {app: grafana-proxy}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 4180
+---
+# PUBLIC: no internal-allow, the proxy above is the gate. grafana.yaml disables the chart's own Ingress.
+# New TLS secret name so cert-manager does not hand the chart Ingress's certificate across owners.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana-proxy
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    cert-manager.io/private-key-algorithm: ECDSA
+    cert-manager.io/private-key-size: "384"
+    cert-manager.io/private-key-rotation-policy: Always
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [grafana.example.com]
+      secretName: grafana-proxy-tls
+  rules:
+    - host: grafana.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: grafana-proxy, port: {number: 80}}

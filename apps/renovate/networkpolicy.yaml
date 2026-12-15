@@ -1,0 +1,29 @@
+# Ingress: nothing in this namespace serves traffic. Egress: the pod holds an org app key, so it gets
+# DNS and web ports to the internet only, with the pod and service CIDRs (10.244.0.0/16,
+# 10.96.0.0/12) carved out so it cannot reach cluster workloads. Renovate talks to GitHub, ghcr.io and
+# the registries and chart repositories orbit pins, all over 443 (80 for http chart repos).
+# If a run fails with ECONNREFUSED to some host, check the port here first.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: renovate
+  namespace: renovate
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.244.0.0/16, 10.96.0.0/12]
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 80 }

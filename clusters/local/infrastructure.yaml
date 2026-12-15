@@ -1,0 +1,87 @@
+# The platform layer of the demo cluster. Each Kustomization renders one
+# directory under clusters/local; `wait: true` makes it Ready only when its
+# HelmReleases and workloads are, so `dependsOn` means "actually up".
+---
+# Chart sources (OCIRepository / HelmRepository), pinned to the versions
+# production uses. tests/platform/demo-cluster fails if they drift.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-sources
+  namespace: flux-system
+spec:
+  path: ./clusters/local/sources
+  wait: true
+---
+# local-path StorageClass, the same chart production uses. scripts/demo/up.sh
+# removes kind's built-in provisioner first so there is exactly one.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-storage
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-sources
+  path: ./clusters/local/storage
+  wait: true
+---
+# cert-manager, CloudNativePG operator and Traefik (NodePort).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-controllers
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-sources
+    - name: local-storage
+  path: ./clusters/local/controllers
+  wait: true
+---
+# Self-signed ClusterIssuer: the stand-in for Cloudflare DNS01.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-configs
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-controllers
+  path: ./clusters/local/configs
+  wait: true
+---
+# In-cluster S3 (versitygw): the stand-in for Backblaze B2 / Garage.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-s3
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-storage
+    - name: local-controllers
+  path: ./clusters/local/s3
+  wait: true
+---
+# Admission policies the reference apps must satisfy.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-policies
+  namespace: flux-system
+spec:
+  path: ./clusters/local/policies
+  wait: true
+---
+# VictoriaMetrics, kube-state-metrics, Grafana.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: local-monitoring
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: local-configs
+  path: ./clusters/local/monitoring
+  wait: true

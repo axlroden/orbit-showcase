@@ -1,0 +1,15 @@
+# Home of the cluster-wide audit CronJobs (secret-pairing, backup-coverage,
+# node-ips-drift). They read across namespaces, so they must not share a
+# namespace with a workload: before this, their ServiceAccounts sat in nova, the
+# privileged billing namespace, where a compromise of any nova pod was one hop
+# from a cluster-wide reader. restricted PSA: the jobs run non-root, drop all
+# capabilities and use RuntimeDefault seccomp. The unpublished rbac.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-checks
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

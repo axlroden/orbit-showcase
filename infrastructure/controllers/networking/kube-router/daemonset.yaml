@@ -1,0 +1,91 @@
+# kube-router: NetworkPolicy enforcement ONLY (firewall controller). flannel
+# keeps the pod network.
+#
+# Deliberate deviations from upstream, each of which breaks this cluster:
+#  1. No install-cni initContainer and --enable-cni=false: upstream deletes
+#     /etc/cni/net.d/*.conf, i.e. flannel's CNI config.
+#  2. No --kubeconfig hostPath (absent on Talos); in-cluster token instead.
+#  3. No /lib/modules mount: Talos builds netfilter/ipset in, nothing to mount.
+#
+# The Talos kernel has no legacy iptables tables (CONFIG_IP_NF_* absent, only
+# NFT_COMPAT), so kube-router must use iptables-nft. Check `iptables --version`
+# in the pod reports (nf_tables), not (legacy), after changes.
+#
+# Pinned by digest (this can partition the cluster) with IfNotPresent: upstream's
+# Always turns a registry outage into a policy outage on any pod restart.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-router
+  namespace: kube-system
+  labels:
+    k8s-app: kube-router
+    tier: node
+spec:
+  selector:
+    matchLabels:
+      k8s-app: kube-router
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # One node at a time: a bad rollout costs one node's policy dataplane.
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        k8s-app: kube-router
+        tier: node
+    spec:
+      priorityClassName: system-node-critical
+      serviceAccountName: kube-router
+      hostNetwork: true
+      # hostPID unset: only the service proxy needs it.
+      dnsPolicy: ClusterFirstWithHostNet
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: kube-router
+          image: docker.io/cloudnativelabs/kube-router@sha256:e1da38f71e2f1521e7a74c5cdaa511fdee9d2ee76972b25c9b5785b030b96fe4
+          imagePullPolicy: IfNotPresent
+          args:
+            - --run-firewall=true
+            - --run-router=false
+            - --run-service-proxy=false
+            - --run-loadbalancer=false
+            # Do not manage CNI (deviation 1).
+            - --enable-cni=false
+            # kube-proxy runs nftables mode and owns its own tables.
+            - --enable-pod-egress=false
+            - --metrics-port=20245
+            - --health-port=20244
+            - --v=1
+          securityContext:
+            privileged: true
+            capabilities:
+              add: [NET_ADMIN, NET_RAW]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 20244
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: xtables-lock
+              mountPath: /run/xtables.lock
+      volumes:
+        - name: xtables-lock
+          hostPath:
+            path: /run/xtables.lock
+            type: FileOrCreate

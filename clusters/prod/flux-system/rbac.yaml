@@ -1,0 +1,100 @@
+# Who Flux reconciles as. Applied by the flux-system Kustomization itself, so
+# these exist before any Kustomization names them. The model, the role matrix and
+# the break-glass procedure are in the unpublished rbac.md.
+#
+#   cluster-reconciler  cluster-admin. flux-system, the infrastructure children
+#                       and actions-runners-base, which install CRDs, ClusterRoles
+#                       and Namespaces.
+#   reconciler-default  no permissions at all. Named by kustomize-controller's
+#                       --default-service-account once that flag ships (a second
+#                       change, after every Kustomization is Ready under its own
+#                       account), so a Kustomization that forgets serviceAccountName
+#                       fails closed instead of running as admin.
+#   reconciler-ks-parent / reconciler-sources
+#                       the parents that only render other Flux objects into
+#                       flux-system: one Role each, nothing else.
+#   reconciler-<app>    per app, in apps/tenancy and apps/actions-runners/base.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cluster-reconciler
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-reconciler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: cluster-reconciler
+    namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-default
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-ks-parent
+  namespace: flux-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reconciler-sources
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reconciler-ks-parent
+  namespace: flux-system
+rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reconciler-ks-parent
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: reconciler-ks-parent
+subjects:
+  - kind: ServiceAccount
+    name: reconciler-ks-parent
+    namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reconciler-sources
+  namespace: flux-system
+rules:
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [helmrepositories, ocirepositories]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reconciler-sources
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: reconciler-sources
+subjects:
+  - kind: ServiceAccount
+    name: reconciler-sources
+    namespace: flux-system

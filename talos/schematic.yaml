@@ -1,0 +1,7 @@
+# Talos Image Factory schematic for the custom netcup ISO:
+#   curl -X POST --data-binary @schematic.yaml https://factory.talos.dev/schematics
+# The id returns the ISO at https://factory.talos.dev/image/<id>/<version>/metal-amd64.iso
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/qemu-guest-agent

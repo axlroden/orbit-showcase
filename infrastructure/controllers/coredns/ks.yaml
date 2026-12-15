@@ -1,0 +1,12 @@
+# Flux-owned CoreDNS (Talos's copy is disabled in the machine config).
+# Objects carry prune: disabled; see talos/README.md before upgrade-k8s.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-coredns
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/coredns
+  dependsOn:
+    - name: infra-scheduling
+  wait: true

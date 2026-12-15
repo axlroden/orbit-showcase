@@ -1,0 +1,11 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: actions-runners-orbit
+  namespace: flux-system
+spec:
+  path: ./apps/actions-runners/orbit
+  serviceAccountName: reconciler-actions-runners-orbit
+  dependsOn:
+    - name: actions-runners-base
+  wait: false

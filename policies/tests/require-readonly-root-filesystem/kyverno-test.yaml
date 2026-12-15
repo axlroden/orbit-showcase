@@ -1,0 +1,26 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: require-readonly-root-filesystem}
+policies: [../../pod-security/require-readonly-root-filesystem.yaml]
+resources: [resources.yaml]
+results:
+- policy: require-readonly-root-filesystem
+  resources: [good]
+  kind: Pod
+  result: pass
+- policy: require-readonly-root-filesystem
+  resources: [bad-unset]
+  kind: Pod
+  result: fail
+- policy: require-readonly-root-filesystem
+  resources: [bad-false]
+  kind: Pod
+  result: fail
+- policy: require-readonly-root-filesystem
+  resources: [bad-init]
+  kind: Pod
+  result: fail
+- policy: require-readonly-root-filesystem
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail

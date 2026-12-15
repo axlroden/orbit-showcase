@@ -1,0 +1,81 @@
+# The Talos cluster as topf sees it (https://github.com/postfinance/topf).
+#
+# topf renders one machine config per node from this file, the secrets bundle
+# (secrets.sops.yaml, SOPS-encrypted, never in the clear) and the patch tree
+# under patches/ (all/ -> control-plane/ -> node/<host>/, lexical order, later
+# wins). `topf apply --dry-run` diffs the render against what each node runs,
+# `topf apply` applies it, `topf upgrade` rolls Talos one control-plane node
+# at a time. Runbook: README.md.
+#
+# WHY topf AND NOT talhelper: talhelper was archived on 2026-08-26 (final
+# v3.1.17) and its maintainer points at topf. Why not the Terraform talos
+# provider: the netcup VMs are created in the CCP web panel, so Terraform
+# would own nothing but the machine configs, and it would put every cluster
+# secret in the R2 state file. README.md in this directory has the comparison.
+#
+# talosVersion is the version topf WANTS, not what the nodes run: Flux does
+# not upgrade nodes, and merging a bump changes nothing live. Bumping it
+# changes the installer image topf injects, so a bump here plus `topf upgrade`
+# (one node at a time, etcd healthy between nodes) is the upgrade. Check the
+# live version with `kubectl get nodes -o wide` before you trust this line.
+# kubernetesVersion is driven by `talosctl upgrade-k8s --to` and then recorded
+# here so `topf apply` does not revert it (README.md).
+#
+# renovate: datasource=github-releases depName=siderolabs/talos
+talosVersion: v1.14.8
+# renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
+kubernetesVersion: v1.36.3
+
+clusterName: acme
+# The health-checked Cloudflare load balancer over the three node IPs
+# (terraform/lb.tf), not a node address: joining kubelets and external
+# kubectl reach a surviving node when one is down.
+clusterEndpoint: https://k8s.example.com:6443
+
+# Image Factory schematic computed locally from the file (no API call unless
+# --submit-to-factory). Today: metal/amd64 + qemu-guest-agent, id
+# ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515.
+schematicId: "@schematic.yaml"
+platform: metal
+# Patch tree: patches/all, patches/control-plane, patches/node/<host>.
+patchesDir: patches
+
+# Values the patch templates read as .Data.<key>. nodeIPs repeats the three
+# addresses from nodes[] below because topf exposes only the CURRENT node to
+# a template (.Node.IP), and certSANs needs all three; keep the two lists
+# equal. terraform/variables.tf (controlplane_ipv4s) and
+# infrastructure/configs/checks/networkpolicy-node-ips.txt carry the same
+# addresses for their own consumers; the node-ips-drift CronJob is what
+# keeps those honest.
+data:
+  # The kubelet tag the v1alpha1 kubelet block pins (patches/all/00-machine).
+  # Keep equal to kubernetesVersion above; Renovate bumps both.
+  # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
+  kubeletVersion: v1.36.3
+  publicSubnet: 198.51.100.0/24
+  apiHostname: k8s.example.com
+  # kubectl sign-in (the unpublished kubectl-oidc.md). The issuer is the in-cluster ZITADEL. oidcClientId is
+  # the public client id of the `kubectl` application, empty until nova's unpublished zitadel-kubernetes-oidc-job.yaml
+  # has run; while empty the patch renders no OIDC block at all.
+  oidcIssuer: https://auth.example.com
+  oidcClientId: ""
+  nodeIPs:
+    - 203.0.113.14
+    - 203.0.113.15
+    - 203.0.113.17
+
+nodes:
+  # netcup 100004, RS 4000 G12 - the WireGuard hub node (wg-portal, nova-api,
+  # nova-radius follow it; the unpublished zero-downtime-upgrade-plan.md).
+  - host: node-2
+    ip: 203.0.113.14
+    role: control-plane
+  # netcup 100002, RS 2000 G12. Labelled actions-runner=true like the other
+  # two; no node carries the actions-runner taint (checked live 2026-11-04).
+  - host: node-3
+    ip: 203.0.113.15
+    role: control-plane
+  # netcup 100003, RS 2000 G12. Same label, no taint.
+  - host: node-4
+    ip: 203.0.113.17
+    role: control-plane

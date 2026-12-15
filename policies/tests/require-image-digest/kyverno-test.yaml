@@ -1,0 +1,30 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: require-image-digest}
+policies: [../../supply-chain/require-image-digest.yaml]
+resources: [resources.yaml]
+results:
+- policy: require-image-digest
+  resources: [good]
+  kind: Pod
+  result: pass
+- policy: require-image-digest
+  resources: [good-tag-and-digest]
+  kind: Pod
+  result: pass
+- policy: require-image-digest
+  resources: [bad-tag]
+  kind: Pod
+  result: fail
+- policy: require-image-digest
+  resources: [bad-untagged]
+  kind: Pod
+  result: fail
+- policy: require-image-digest
+  resources: [bad-init]
+  kind: Pod
+  result: fail
+- policy: require-image-digest
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail

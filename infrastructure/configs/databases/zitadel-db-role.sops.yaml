@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: zitadel-db-role
+    namespace: nova
+type: kubernetes.io/basic-auth
+stringData:
+    password: ENC[AES256_GCM,data:8GA3PwS2V5EKnv/qSA==,iv:SsiAWft69fkIMp4r8daT9s25BDiy5xfMC2inOEzr01o=,tag:BTje/nc74EHq7BccskaZLQ==,type:str]
+    username: ENC[AES256_GCM,data:OZeCUotEValbgS5Z0w==,iv:9Pcityb9RscRRzEnqJPf9MP1wisEHy0LoLWEWG91Yfs=,tag:dnae8BL7MtRu+MWk8Pvr1A==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBURE1yUzVqb3lBc3JDaDJJ
+            YlU0TFlWZURmbTBna0JsdnFubUtEM05hajBvCmQvdlF5YkZRSmFlaTE1TlNjTzlN
+            b3lRTmwydktsTEpiTW1vaUQvNHlWNEkKLS0tIG9MaENkanpPZGhuMENhMW5wYnh4
+            N0xiRVJieTNHRGx1TXcydnNtUStCRkUKb0phg7X2prtuaknNqqZXV+G32REFkLwe
+            BlBXA1qQaLWUT4Dupe0bnNW4Tjx5daWYU4mvpIkq0tSYXBau+y5tjw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:EDdZM1nIWQVDy/h3ThIv4AFZV/9/sNr8A7GJFMwk5KYIFAgoaI5joT0oonHJJ4p74vwQ2VBY9GW6zPUnZDiTVPih0HZJxWwjF1VUctnyw4V0y+cNxLjzRdW0CwbGutbv5+LaAMsNoiUZlq27FPrKIew9CEpm/Brk/csrM3uO1DY=,iv:R8kdfkX6t8cNuL7gKQzd274VpPiyf7Th6wEo5DXt46I=,tag:92rpZiMjIkCJuycBEUslPw==,type:str]
+    version: 3.13.3

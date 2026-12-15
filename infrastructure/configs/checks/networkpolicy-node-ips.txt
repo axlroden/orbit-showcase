@@ -1,0 +1,16 @@
+# HostNetwork node addresses: Traefik's ingress source, and the apiserver's
+# own address (also hostNetwork, so a podSelector/namespaceSelector cannot
+# match it - see the actions-runners NetworkPolicies for that consumer).
+# Update from `kubectl --context admin@acme get nodes -o wide` before
+# adding or replacing a node.
+#
+# THIS FILE IS HALF THE ANSWER. A node has a second address that can be the
+# source of host-originated traffic, and for anything crossing nodes it is the
+# ONLY one that appears: see networkpolicy-node-podnet-ips.txt. An ingress rule
+# that allows a hostNetwork Traefik must carry both files' entries.
+#
+# Also consumed, outside any NetworkPolicy, by NODE_IPS in
+# infrastructure/controllers/wg-portal/hub-port-wall.yaml (tests/network/hub-port-wall).
+203.0.113.14/32
+203.0.113.15/32
+203.0.113.17/32

@@ -1,0 +1,214 @@
+# One namespace per scale set: gha-runner-scale-set's auto-provisioned Role grants
+# get/list/create/delete on `secrets` with no resourceNames filter, so scale sets sharing a
+# namespace could read each other's GitHub App private key. `actions-runners` itself holds only
+# the HelmRepository.
+#
+# PSA tier: `restricted` by default; `baseline` for Kaniko image pools (needs root +
+# CHOWN/FOWNER/DAC_OVERRIDE to unpack non-SCRATCH bases); `privileged` only for dind pools.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-nova
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-orbit
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-nova-image
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+# Kaniko build pool for freeradius-eap's rig image; `baseline` for the same reason as nova-image.
+# The job that runs the container lives on actions-runners-orbit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-orbit-image
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+# `privileged` on purpose: freeradius-eap needs a docker daemon (builds the rig, then
+# `docker run`s it), and Kaniko cannot run images. containerMode: dind is the only chart shape
+# with a daemon and its sidecar hardcodes `privileged: true` (_helpers.tpl), which `baseline`
+# rejects. Kept apart so actions-runners-orbit stays `restricted`. This is NOT confinement:
+# a job here can `docker run --privileged` and mount the node disk (etcd, the Talos CAs,
+# nova-db's local-path data), and NetworkPolicy does not reach the host namespace. It is
+# acceptable only because every workflow author on this pool can already merge to orbit,
+# i.e. already deploy to this cluster. The org is on GitHub Free, so runner groups cannot
+# limit the pool to one workflow; anyone who can push a branch can target it. audit/warn are
+# `privileged` too so expected PSA warnings don't train people to ignore real ones.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-orbit-docker
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+# meridian's plain Go CI pool (ci.yml). Stays `restricted`: nix.yml and dataplane.yml have
+# their own pools, because relaxing this label would put per-PR untrusted contributor code
+# in a namespace admitting privileged pods.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-meridian
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Second `privileged` namespace (see actions-runners-orbit-docker for the reasoning): meridian's
+# dataplane.yml needs dind and `docker run --privileged`; actions-runners-meridian stays
+# `restricted`. Same trust boundary as orbit-docker: a job here is node root, and that is
+# acceptable only while example-org/meridian stays private with forking off, so every PR
+# author is someone who can already merge to orbit. "Only dataplane.yml targets it" is a
+# convention (any branch can add `runs-on: meridian-docker-runners`). If meridian ever takes
+# outside contributors, this pool must move behind a runner group limited to
+# dataplane.yml@refs/heads/master (needs GitHub Team) before the first outside PR.
+#
+# Trap: dataplane.yml's `Kernel support` step (`sudo modprobe 8021q`, ...) cannot work here.
+# The runner container has no sudo (caps dropped, no privilege escalation), and modprobe fails
+# on Talos regardless of privilege because the modules are built into the kernel. The
+# capabilities themselves are present, so a failing modprobe does not mean the kernel lacks them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-meridian-docker
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+# comet's plain pool (`test`, `prune`); `restricted`. The Kaniko `image` job is on
+# actions-runners-comet-image.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-comet
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# beacon's pool; `restricted`. Takes no job yet: `verify` needs apt-get/root for the
+# chromium install, and `image` needs a builder (see beacon-release.yaml). Do not relax the
+# label to fit them in; that exposes per-PR untrusted code to a root-capable namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-beacon
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# almanac's pool: `verify` only (python checkers), `restricted`. `image` needs a docker
+# daemon, so it stays off this pool (it would die on a missing docker.sock).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-almanac
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Kaniko image-build pools for almanac, beacon and comet; `baseline` (root + 3 caps for
+# non-SCRATCH base unpack). Separate namespaces rather than one shared one, or each repo's
+# runner credential could read the others' GitHub App secrets. Not `privileged`: these jobs
+# only build and push, none runs a container.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-almanac-image
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-beacon-image
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-comet-image
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+# liftoff's plain pool (`verify`, `image-postamble`); `restricted`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-liftoff
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# liftoff's Kaniko `image` and Samba `smb-e2e` pool; `baseline` covers smb-e2e's extra caps
+# (NET_BIND_SERVICE, SETUID, SETGID, KILL).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-liftoff-image
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+# meridian's nix.yml pool. Stays `restricted`: nix is pre-installed at image build time
+# (meridian-nix-runner.Dockerfile, single-user, /nix owned by uid 1001) so the pod needs no
+# root. Own namespace because the split is per scale set (shared-secrets Role).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-meridian-nix
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# nova's tiny-gate pool (checkout + grep checks); `restricted`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actions-runners-nova-gate
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

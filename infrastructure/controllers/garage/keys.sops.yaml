@@ -1,0 +1,149 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-nova-backups
+    namespace: garage
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:WrT4irqdytMx/J4=,iv:Lk/j89ZJmt+Nj1dLwGGdOvhKwqzucTGl5Xh036kdW44=,tag:JCmYwMQw1xnFNsD6x/PTxg==,type:str]
+    secret-key: ENC[AES256_GCM,data:mv8GPGr7CEnRPOKd3bVQ,iv:FPvTkdk8WRu+nEmYTpiIPesyaON9tCk7LPGdCvRwB6s=,tag:rfw1odJ8+nLm3ZN9piOKwA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5WXdJbktsYURkTkpZdDJ6
+            Z2RhbEpRRDFQQzR3dkVsS3kvUFFncWpIS21JCkxjSE1aWE5iZGVwZllUeVYvUVRG
+            bURDMk1QeURRTk15ditualpkeGpNSncKLS0tIHhMY3F2UjN1KytoT0hhTVJMMjVR
+            djBEaVZLUFZGM2RiS0ZmbzhLMkxVL0EKOPVAC5oS7QzMUEGRw+vbrxOhEdzy3uCL
+            oTNXMomVaFNNPcBW1iX4LWaNAIpRHqhosPpCBDgQMP9fIFzSEKH3Hw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:oz2xpejngiww2ZkG6S0d8xaDNKjM6ddY6fUYd3ExiBHTQA1ocaL3tSZ4DEQlE8qjgpc6sZBmQyOFnb3SmZ0fe1EK+eItRw8BfsY2Inp9ZDOdsXCEZPSlwe4C+G4fwiE/6c4E8IlpDJa0q8pYMl90sMD4mKVaUJwwY5kWJgduQ+A=,iv:hdaubYlPmfGOMh09j9U//D9HP0SXeKT5znCjVg7w2mU=,tag:vbNoMdDtdgUN7mVxHHWG6w==,type:str]
+    version: 3.13.3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-meridian-assets
+    namespace: garage
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:LLFz3Jqx5e4cylw=,iv:X1CvGxGv3qXsWqzXh21yk0fMzqHjuthSHqVfRtWn54g=,tag:30vCT3aLrgO21HO3FNn8/w==,type:str]
+    secret-key: ENC[AES256_GCM,data:ZDDIrzM7bLUnwvC2Ol/J,iv:HZZda+rQ6yXieWibUN8+CfYQ3nxL16Szrz94lowSMmI=,tag:+4F6EKcugtqt5nkCWeiqBw==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5WXdJbktsYURkTkpZdDJ6
+            Z2RhbEpRRDFQQzR3dkVsS3kvUFFncWpIS21JCkxjSE1aWE5iZGVwZllUeVYvUVRG
+            bURDMk1QeURRTk15ditualpkeGpNSncKLS0tIHhMY3F2UjN1KytoT0hhTVJMMjVR
+            djBEaVZLUFZGM2RiS0ZmbzhLMkxVL0EKOPVAC5oS7QzMUEGRw+vbrxOhEdzy3uCL
+            oTNXMomVaFNNPcBW1iX4LWaNAIpRHqhosPpCBDgQMP9fIFzSEKH3Hw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:oz2xpejngiww2ZkG6S0d8xaDNKjM6ddY6fUYd3ExiBHTQA1ocaL3tSZ4DEQlE8qjgpc6sZBmQyOFnb3SmZ0fe1EK+eItRw8BfsY2Inp9ZDOdsXCEZPSlwe4C+G4fwiE/6c4E8IlpDJa0q8pYMl90sMD4mKVaUJwwY5kWJgduQ+A=,iv:hdaubYlPmfGOMh09j9U//D9HP0SXeKT5znCjVg7w2mU=,tag:vbNoMdDtdgUN7mVxHHWG6w==,type:str]
+    version: 3.13.3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-terraform-state
+    namespace: garage
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:z4peuCbemGBppZs=,iv:jSJvSLl81KRGP1V+yidy3KAw3Ciie+ZLHM/6im9uTSY=,tag:HFYOGJkWezPsC8RBhbXUeg==,type:str]
+    secret-key: ENC[AES256_GCM,data:rFejgQ5ErwYWe2ZFExig,iv:9js2mdOtfH2eouT2SPUR0mf+JeWdBYqRXg+VmKgkNJg=,tag:lOv2p+J+/zBya0w3O+gbOg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5WXdJbktsYURkTkpZdDJ6
+            Z2RhbEpRRDFQQzR3dkVsS3kvUFFncWpIS21JCkxjSE1aWE5iZGVwZllUeVYvUVRG
+            bURDMk1QeURRTk15ditualpkeGpNSncKLS0tIHhMY3F2UjN1KytoT0hhTVJMMjVR
+            djBEaVZLUFZGM2RiS0ZmbzhLMkxVL0EKOPVAC5oS7QzMUEGRw+vbrxOhEdzy3uCL
+            oTNXMomVaFNNPcBW1iX4LWaNAIpRHqhosPpCBDgQMP9fIFzSEKH3Hw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:oz2xpejngiww2ZkG6S0d8xaDNKjM6ddY6fUYd3ExiBHTQA1ocaL3tSZ4DEQlE8qjgpc6sZBmQyOFnb3SmZ0fe1EK+eItRw8BfsY2Inp9ZDOdsXCEZPSlwe4C+G4fwiE/6c4E8IlpDJa0q8pYMl90sMD4mKVaUJwwY5kWJgduQ+A=,iv:hdaubYlPmfGOMh09j9U//D9HP0SXeKT5znCjVg7w2mU=,tag:vbNoMdDtdgUN7mVxHHWG6w==,type:str]
+    version: 3.13.3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-loki
+    namespace: garage
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:egn/Oip8Nj0GWz0=,iv:jXT/op5NURbJUyrK9QjtLAvqT41CHGq/vJppbIdws+s=,tag:+mOXE0Ii48BHy2kt26szDA==,type:str]
+    secret-key: ENC[AES256_GCM,data:WH8lk6XgJzUHVEs+lPEF,iv:OcAYg1M2DS7AYR37UZpU44CIOZL37quMgfPnufn16kw=,tag:jPwtTN2QXfbf3Se/fn81EQ==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5WXdJbktsYURkTkpZdDJ6
+            Z2RhbEpRRDFQQzR3dkVsS3kvUFFncWpIS21JCkxjSE1aWE5iZGVwZllUeVYvUVRG
+            bURDMk1QeURRTk15ditualpkeGpNSncKLS0tIHhMY3F2UjN1KytoT0hhTVJMMjVR
+            djBEaVZLUFZGM2RiS0ZmbzhLMkxVL0EKOPVAC5oS7QzMUEGRw+vbrxOhEdzy3uCL
+            oTNXMomVaFNNPcBW1iX4LWaNAIpRHqhosPpCBDgQMP9fIFzSEKH3Hw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:oz2xpejngiww2ZkG6S0d8xaDNKjM6ddY6fUYd3ExiBHTQA1ocaL3tSZ4DEQlE8qjgpc6sZBmQyOFnb3SmZ0fe1EK+eItRw8BfsY2Inp9ZDOdsXCEZPSlwe4C+G4fwiE/6c4E8IlpDJa0q8pYMl90sMD4mKVaUJwwY5kWJgduQ+A=,iv:hdaubYlPmfGOMh09j9U//D9HP0SXeKT5znCjVg7w2mU=,tag:vbNoMdDtdgUN7mVxHHWG6w==,type:str]
+    version: 3.13.3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-attic
+    namespace: garage
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:Fm8Armxw6slpcUw=,iv:Vc/CvxrYaXL3zgKtQTiDRBdbjAB8pcLL295W2uLEf6g=,tag:ZgXKlTxVBxcTQJ9UUp1JHQ==,type:str]
+    secret-key: ENC[AES256_GCM,data:XLA7DzfNIp8b0EQ5rAMs,iv:1iM0D/+j5exixHWsY8nowqH8GoaWuLhChhXTvLJCvbE=,tag:9aT925ggAiHwC7fUAGinJg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5WXdJbktsYURkTkpZdDJ6
+            Z2RhbEpRRDFQQzR3dkVsS3kvUFFncWpIS21JCkxjSE1aWE5iZGVwZllUeVYvUVRG
+            bURDMk1QeURRTk15ditualpkeGpNSncKLS0tIHhMY3F2UjN1KytoT0hhTVJMMjVR
+            djBEaVZLUFZGM2RiS0ZmbzhLMkxVL0EKOPVAC5oS7QzMUEGRw+vbrxOhEdzy3uCL
+            oTNXMomVaFNNPcBW1iX4LWaNAIpRHqhosPpCBDgQMP9fIFzSEKH3Hw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:oz2xpejngiww2ZkG6S0d8xaDNKjM6ddY6fUYd3ExiBHTQA1ocaL3tSZ4DEQlE8qjgpc6sZBmQyOFnb3SmZ0fe1EK+eItRw8BfsY2Inp9ZDOdsXCEZPSlwe4C+G4fwiE/6c4E8IlpDJa0q8pYMl90sMD4mKVaUJwwY5kWJgduQ+A=,iv:hdaubYlPmfGOMh09j9U//D9HP0SXeKT5znCjVg7w2mU=,tag:vbNoMdDtdgUN7mVxHHWG6w==,type:str]
+    version: 3.13.3
+---
+apiVersion: v1
+kind: Secret
+metadata:
+    name: garage-key-outline
+    namespace: garage
+type: Opaque
+stringData:
+    key-id: ENC[AES256_GCM,data:mG+wTqAIFuumRGk=,iv:mdlypaY+fZR9LTVur6dWbuBdfC7/AIMCw28aPW5lUyA=,tag:keUAFhVJwTdfJsk3Y4zvjg==,type:str]
+    secret-key: ENC[AES256_GCM,data:mmD2dMqOmKYpPJr29eaw,iv:Y7yj2FAPIywWiqUVUZAAezfqDeikxpnVoFUKGpsE3TI=,tag:9JoXxzcsGeeKrTH3qc+GZg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5WXdJbktsYURkTkpZdDJ6
+            Z2RhbEpRRDFQQzR3dkVsS3kvUFFncWpIS21JCkxjSE1aWE5iZGVwZllUeVYvUVRG
+            bURDMk1QeURRTk15ditualpkeGpNSncKLS0tIHhMY3F2UjN1KytoT0hhTVJMMjVR
+            djBEaVZLUFZGM2RiS0ZmbzhLMkxVL0EKOPVAC5oS7QzMUEGRw+vbrxOhEdzy3uCL
+            oTNXMomVaFNNPcBW1iX4LWaNAIpRHqhosPpCBDgQMP9fIFzSEKH3Hw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:oz2xpejngiww2ZkG6S0d8xaDNKjM6ddY6fUYd3ExiBHTQA1ocaL3tSZ4DEQlE8qjgpc6sZBmQyOFnb3SmZ0fe1EK+eItRw8BfsY2Inp9ZDOdsXCEZPSlwe4C+G4fwiE/6c4E8IlpDJa0q8pYMl90sMD4mKVaUJwwY5kWJgduQ+A=,iv:hdaubYlPmfGOMh09j9U//D9HP0SXeKT5znCjVg7w2mU=,tag:vbNoMdDtdgUN7mVxHHWG6w==,type:str]
+    version: 3.13.3

@@ -1,0 +1,140 @@
+# Alloy receiving MikroTik (:5514, job=mikrotik) and UniFi (:5515, job=unifi)
+# syslog over the WireGuard tunnel and pushing to Loki. Binds hostPort on the
+# hub's wg0 IP (10.15.0.1) because NodePorts are not reachable on wg0 (see
+# loki-tunnel.yaml); hostIP keeps the ports off the public IP.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-syslog-alloy
+  namespace: monitoring
+data:
+  config.alloy: |
+    // MikroTik RouterOS -> :5514. relabel_rules is applied INSIDE the source
+    // (the __syslog_* fields do not survive a chained loki.relabel, same as the
+    // journal source), so the rules component below is a holder only.
+    loki.source.syslog "mikrotik" {
+      listener {
+        address       = "0.0.0.0:5514"
+        protocol      = "udp"
+        syslog_format = "rfc3164"
+        labels        = { job = "mikrotik" }
+      }
+      listener {
+        address       = "0.0.0.0:5514"
+        protocol      = "tcp"
+        syslog_format = "rfc3164"
+        labels        = { job = "mikrotik" }
+      }
+      relabel_rules = loki.relabel.syslog.rules
+      forward_to    = [loki.write.local.receiver]
+    }
+
+    // UniFi -> :5515
+    loki.source.syslog "unifi" {
+      listener {
+        address       = "0.0.0.0:5515"
+        protocol      = "udp"
+        syslog_format = "rfc3164"
+        labels        = { job = "unifi" }
+      }
+      listener {
+        address       = "0.0.0.0:5515"
+        protocol      = "tcp"
+        syslog_format = "rfc3164"
+        labels        = { job = "unifi" }
+      }
+      relabel_rules = loki.relabel.syslog.rules
+      forward_to    = [loki.write.local.receiver]
+    }
+
+    // Syslog metadata -> Loki labels (bounded cardinality). The message body
+    // (RouterOS topics, the event text) stays in the line for LogQL search.
+    loki.relabel "syslog" {
+      forward_to = []
+      rule {
+        source_labels = ["__syslog_message_hostname"]
+        target_label  = "host"
+      }
+      rule {
+        source_labels = ["__syslog_message_severity"]
+        target_label  = "level"
+      }
+      rule {
+        source_labels = ["__syslog_message_app_name"]
+        target_label  = "app"
+      }
+    }
+
+    loki.write "local" {
+      endpoint {
+        url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-syslog
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: gateway-syslog
+  annotations:
+    # Alloy reads its config once.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    # hostPort: the old pod must free the ports before the new one binds.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway-syslog
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway-syslog
+      annotations:
+        checksum/config: placeholder
+    spec:
+      # Anchored on the wg-hub-agent hub pod, which sits on the node that holds wg0, so the hostIP 10.15.0.1 exists.
+      # The old control-plane nodeSelector matched every node once all three became control-plane, and the
+      # pod drifted off the hub on 2026-11-02. Required, so the pod stays Pending rather than land on a node without
+      # wg0. 30s not-ready/unreachable tolerations match the hub's. Limit: IgnoredDuringExecution, so a hub move
+      # without a reschedule is not followed; HubGuestPathOffHubNode fires and the fix is deleting the pod.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              namespaces: [wg-portal]
+              labelSelector:
+                matchLabels:
+                  app: wg-hub-agent-hub
+      tolerations:
+        - { key: actions-runner, operator: Equal, value: "true", effect: NoSchedule }
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      containers:
+        - name: alloy
+          image: grafana/alloy:v1.22.0
+          args:
+            - run
+            - /etc/alloy/config.alloy
+            - --server.http.listen-addr=127.0.0.1:12345
+            - --storage.path=/var/lib/alloy
+          ports:
+            - { name: mt-udp, containerPort: 5514, hostPort: 5514, hostIP: 10.15.0.1, protocol: UDP }
+            - { name: mt-tcp, containerPort: 5514, hostPort: 5514, hostIP: 10.15.0.1, protocol: TCP }
+            - { name: un-udp, containerPort: 5515, hostPort: 5515, hostIP: 10.15.0.1, protocol: UDP }
+            - { name: un-tcp, containerPort: 5515, hostPort: 5515, hostIP: 10.15.0.1, protocol: TCP }
+          volumeMounts:
+            - { name: config, mountPath: /etc/alloy }
+            - { name: data, mountPath: /var/lib/alloy }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 192Mi }
+      volumes:
+        - name: config
+          configMap:
+            name: gateway-syslog-alloy
+        - name: data
+          emptyDir: {}

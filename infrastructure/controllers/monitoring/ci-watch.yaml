@@ -1,0 +1,433 @@
+# ci-watch: alarm for a pipeline that stopped shipping. Hand-built images and
+# push events look identical to CI-built ones in every in-cluster signal, so this
+# asks GitHub directly (last success per repo; zero-step failed jobs = blocked).
+# Needs ci-watch-secrets.sops.yaml (GITHUB_TOKEN) in the same change as the
+# kustomization entry, or the pod sits in CreateContainerConfigError and
+# ScrapeTargetDown fires. Alerts: CIHasNotSucceededAnywhere, CIRunNeverStarted,
+# ImageProvenanceUnreviewed, ImageProvenanceBlind (vmalert.yaml).
+#
+# TOKEN SCOPE. Besides Actions read, the image-provenance half needs Packages
+# read (ghcr version tags) and Contents read (compare) on nova, beacon, comet,
+# liftoff and almanac. The current token is a classic PAT with repo + packages,
+# which covers both. The scope-down its custody note plans must keep them, and
+# GitHub Packages reads need a classic PAT (read:packages): an Actions-only
+# fine-grained token blinds this half, and ImageProvenanceBlind says so.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ci-watch-script
+  namespace: monitoring
+data:
+  # A script in a ConfigMap, not an image: building one needs CI, which is what
+  # this watches. tests/ci/ci-watch/ extracts and runs this exact text.
+  exporter.py: |
+    #!/usr/bin/env python3
+    """ci-watch: how long since a workflow run last SUCCEEDED anywhere in the org.
+
+    WHY THIS EXISTS. On 2026-08-19 GitHub Actions stopped executing for every repo
+    in example-org - jobs were killed in 2 seconds with no runner assigned and no log
+    produced - and nobody noticed for five days while people merged believing they
+    were shipping. Nova alone accumulated 40 consecutive red runs.
+
+    WHY NOTHING IN THE CLUSTER COULD SEE IT, measured before this was written:
+      - "no new image was deployed" is FALSE. Deploys continued the whole time;
+        three nova images were published by hand. 97 distinct first-party image
+        tags ran in one 7-day window.
+      - the Flux webhook receiver counter also serves push events, which kept
+        arriving, because pushes were never broken - only Actions was.
+      - Flux's image scan sees new tags appear, and hand-built tags are new tags.
+    A hand-built image is indistinguishable from a CI-built one in every signal the
+    cluster has. So the question has to be asked of GitHub, and this asks it.
+
+    WHAT IT EXPORTS, and why each one is here:
+      ci_last_success_timestamp_seconds{repo}  when that repo last had a run
+                                               SUCCEED. Repo names are ours and
+                                               bounded, so they are safe as a label.
+      ci_watch_query_success                   1 when this scrape reached the API
+                                               and parsed it. WITHOUT THIS a broken
+                                               token is indistinguishable from a
+                                               dead pipeline: both freeze the
+                                               timestamps. A blind watcher must be
+                                               loud, not quiet.
+      ci_watch_repos_scanned                   how many repos were examined. A guard
+                                               that cannot report its own coverage
+                                               can always pass by examining nothing,
+                                               so the count is published every time
+                                               - INCLUDING when it is zero.
+      ci_watch_repos_without_success           repos with no successful run on
+                                               record. They are deliberately absent
+                                               from the timestamp metric rather than
+                                               carrying a 0, which would read as
+                                               1970 and alert forever.
+      ci_watch_repo_blocked{repo}              1 if this repo's single most recent
+                                               run completed with the org
+                                               billing-block's exact signature: at
+                                               least one of its jobs concluded
+                                               FAILURE having recorded ZERO steps
+                                               - a job that never actually
+                                               started, whether the run failed in
+                                               seconds or queued to GitHub's 24h
+                                               limit first. Unlike the
+                                               timestamp metric, 0 is a real,
+                                               meaningful answer here (not a
+                                               stand-in for "unknown"), so every
+                                               scanned repo gets an explicit
+                                               value rather than an absence.
+      ci_image_provenance_reviewed{app,tag}    1 if the newest build-<n> tag of an
+                                               image Flux auto-deploys was built from
+                                               a commit reachable from that app
+                                               repo's default branch, 0 if not, or if
+                                               no commit-sha tag vouches for it. See
+                                               provenance() for why this exists.
+      ci_image_provenance_query_success{app}   1 when that app's answer is real.
+      ci_watch_repos_blocked                   how many repos show that signature
+                                               right now. THE DISCRIMINATOR: the
+                                               same "no recent success" observable
+                                               has two different causes - nothing
+                                               was pushed, or something pushed and
+                                               CI could not even queue a job - and
+                                               collapsing them rebuilds the defect
+                                               this exporter exists to fix, one
+                                               layer up. A blocked run is read
+                                               directly from GitHub's record of
+                                               that run, not inferred from silence.
+
+    NO TOKEN IS EVER LOGGED OR EXPORTED. Errors are reduced to a status code and a
+    class name before they go anywhere.
+    """
+    import datetime
+    import json
+    import os
+    import re
+    import sys
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    ORG = os.environ.get("CI_WATCH_ORG", "example-org")
+    INTERVAL = int(os.environ.get("CI_WATCH_INTERVAL_SECONDS", "300"))
+    LISTEN = int(os.environ.get("CI_WATCH_LISTEN_PORT", "9465"))
+    TOKEN = os.environ.get("GITHUB_TOKEN", "")
+    API = "https://api.github.com"
+
+    _state = {"text": "", "lock": threading.Lock()}
+
+
+    def _fetch(url):
+        """(parsed body, next page URL or None) for one request."""
+        req = urllib.request.Request(url, headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "ci-watch",
+            "Authorization": "Bearer " + TOKEN,
+        })
+        with urllib.request.urlopen(req, timeout=20) as r:
+            nxt = re.search(r'<([^>]+)>;\s*rel="next"', r.headers.get("Link") or "")
+            return json.loads(r.read().decode()), (nxt.group(1) if nxt else None)
+
+
+    def _get(path):
+        return _fetch(API + path)[0]
+
+
+    def _pages(path, key=None):
+        """Every item of a list endpoint, following Link rel="next". A list read
+        as one page drops what is past it SILENTLY: the org list is sorted by
+        creation, newest first, so the 101st repo is the OLDEST one (nova,
+        orbit), and ci_watch_repos_scanned would still read a healthy 100."""
+        url, items = API + path, []
+        while url:
+            body, url = _fetch(url)
+            items += (body.get(key) or []) if key else body
+        return items
+
+
+    def _epoch(iso_z):
+        return int(datetime.datetime.fromisoformat(iso_z.replace("Z", "+00:00")).timestamp())
+
+
+    def _is_blocked(repo):
+        """True if REPO's single most recent run carries the org billing-block's
+        exact signature: at least one of its jobs concluded FAILURE having
+        recorded ZERO steps - a job that never actually started. Reads the run's
+        own `jobs` sub-resource - the one place "never started" is unambiguous -
+        rather than inferring it from how fast the run finished. There is
+        deliberately NO duration test: a dead runner label can queue a job to
+        GitHub's 24h limit before it fails, and that is still this
+        exact signature, just slower to arrive. A human-cancelled run is not
+        misread as blocked because none of its jobs conclude "failure" -
+        cancelled and skipped are their own conclusions."""
+        runs = _get("/repos/%s/%s/actions/runs?per_page=1" % (ORG, repo))
+        wr = runs.get("workflow_runs") or []
+        if not wr:
+            return False
+        run = wr[0]
+        if run.get("status") != "completed" or run.get("conclusion") != "failure":
+            return False
+        jobs = _pages("/repos/%s/%s/actions/runs/%d/jobs?per_page=100" % (ORG, repo, run["id"]), "jobs")
+        return any(j.get("conclusion") == "failure" and not (j.get("steps") or []) for j in jobs)
+
+
+    # The images Flux auto-deploys: ImagePolicy name -> (ghcr package, source
+    # repo). Must equal the ImagePolicies in clusters/prod/image-automation.yaml
+    # (tests/ci/ci-watch, ORB-CIW-19).
+    IMAGES = {
+        "almanac": ("almanac-site", "almanac"),
+        "beacon": ("beacon", "beacon"),
+        "comet": ("comet", "comet"),
+        "liftoff": ("liftoff", "liftoff"),
+        "nova": ("nova", "nova"),
+    }
+    BUILD_TAG = re.compile(r"^build-([0-9]+)$")
+    SHA_TAG = re.compile(r"^[0-9a-f]{40}$")
+
+
+    def provenance(package, repo):
+        """(tag, reviewed) for the tag the ImagePolicy deploys: the highest
+        build-<n> in the package, by number, wherever it came from.
+
+        WHY. Each ImagePolicy deploys the numerically highest build-<n>, and an
+        app repo's CI can push a package tag from any branch (only an editable
+        `if:` keeps nova's ci.yml from it). So a branch run can deploy
+        build-99999 unreviewed and freeze every later deploy below it. The
+        build's commit-sha tags say what it was built from; every one must be
+        reachable from the default branch (compare: identical or behind).
+
+        shortcut: the sha tag and the build are pushed by the same CI, so a
+        malicious workflow can forge them; this catches an honest branch build.
+        Verifying a GitHub artifact attestation's source ref is the upgrade if
+        forgery is in scope."""
+        best = None
+        for v in _pages("/orgs/%s/packages/container/%s/versions?per_page=100" % (ORG, package)):
+            tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
+            for t in tags:
+                m = BUILD_TAG.match(t)
+                if m and (best is None or int(m.group(1)) > best[0]):
+                    best = (int(m.group(1)), t, [s for s in tags if SHA_TAG.match(s)])
+        if best is None:
+            raise ValueError("no build-<n> tag in %s" % package)
+        _, tag, shas = best
+        if not shas:
+            return tag, False
+        default = _get("/repos/%s/%s" % (ORG, repo))["default_branch"]
+        for sha in shas:
+            try:
+                status = _get("/repos/%s/%s/compare/%s...%s" % (ORG, repo, default, sha)).get("status")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:  # a commit the repo does not have
+                    return tag, False
+                raise
+            if status not in ("identical", "behind"):
+                return tag, False
+        return tag, True
+
+
+    def collect_provenance():
+        """Metric lines. Each app is answered on its own: one unreadable package
+        must not blind the others, and a blind app withdraws its verdict."""
+        out = [
+            "# HELP ci_image_provenance_query_success 1 if this app's newest build tag was resolved and checked.",
+            "# TYPE ci_image_provenance_query_success gauge",
+        ]
+        verdicts = []
+        for app in sorted(IMAGES):
+            try:
+                tag, reviewed = provenance(*IMAGES[app])
+                verdicts.append('ci_image_provenance_reviewed{app="%s",tag="%s"} %d' % (app, tag, 1 if reviewed else 0))
+                good = 1
+            except Exception as exc:  # noqa: BLE001 - the class name is the whole report
+                print("ci-watch: provenance %s failed: %s %s" % (app, type(exc).__name__, getattr(exc, "code", "")),
+                      file=sys.stderr)
+                good = 0
+            out.append('ci_image_provenance_query_success{app="%s"} %d' % (app, good))
+        out += [
+            "# HELP ci_image_provenance_reviewed 1 if the newest build-<n> tag was built from a commit on the default branch.",
+            "# TYPE ci_image_provenance_reviewed gauge",
+        ] + verdicts
+        return out
+
+
+    def collect():
+        """Return (metric lines, ok). Never raises - a scrape that cannot reach the
+        API must still publish ci_watch_query_success 0, because an ABSENT series
+        cannot be alerted on and silence would read as health."""
+        now = int(time.time())
+        try:
+            repos = _pages("/orgs/%s/repos?per_page=100" % ORG)
+            names = [r["name"] for r in repos if not r.get("archived")]
+            stamps, missing, blocked = {}, 0, {}
+            for n in names:
+                runs = _get("/repos/%s/%s/actions/runs?status=success&per_page=1" % (ORG, n))
+                wr = runs.get("workflow_runs") or []
+                if not wr:
+                    missing += 1
+                else:
+                    # updated_at is when the run reached its conclusion.
+                    #
+                    # fromisoformat, NOT time.mktime(strptime(...)) - time.timezone.
+                    # That was the first version and it was WRONG BY EXACTLY 3600s on
+                    # this machine: time.timezone reports the standard-time offset and
+                    # ignores DST, so a host on summer time reads every stamp an hour
+                    # early. It looked entirely plausible; only comparing one value
+                    # against a known instant found it. This form carries the offset
+                    # from the string itself and does not consult the host at all.
+                    stamps[n] = _epoch(wr[0]["updated_at"])
+                blocked[n] = _is_blocked(n)
+            ok, scanned = 1, len(names)
+        except Exception as exc:  # noqa: BLE001 - the class name is the whole report
+            code = getattr(exc, "code", "")
+            print("ci-watch: query failed: %s %s" % (type(exc).__name__, code), file=sys.stderr)
+            stamps, missing, blocked, ok, scanned = {}, 0, {}, 0, 0
+
+        out = [
+            "# HELP ci_watch_query_success 1 if this collection reached the GitHub API and parsed it.",
+            "# TYPE ci_watch_query_success gauge",
+            "ci_watch_query_success %d" % ok,
+            "# HELP ci_watch_collected_timestamp_seconds When this collection ran.",
+            "# TYPE ci_watch_collected_timestamp_seconds gauge",
+            "ci_watch_collected_timestamp_seconds %d" % now,
+            "# HELP ci_watch_repos_scanned Non-archived repos examined in this collection.",
+            "# TYPE ci_watch_repos_scanned gauge",
+            "ci_watch_repos_scanned %d" % scanned,
+            "# HELP ci_watch_repos_without_success Repos with no successful workflow run on record.",
+            "# TYPE ci_watch_repos_without_success gauge",
+            "ci_watch_repos_without_success %d" % missing,
+            "# HELP ci_watch_repos_blocked Repos whose latest run carries the org billing-block's exact signature right now (a job concluded failure with zero steps recorded).",
+            "# TYPE ci_watch_repos_blocked gauge",
+            "ci_watch_repos_blocked %d" % sum(1 for v in blocked.values() if v),
+            "# HELP ci_watch_repo_blocked 1 if this repo's latest run had a job conclude failure with zero recorded steps (never started), 0 otherwise.",
+            "# TYPE ci_watch_repo_blocked gauge",
+        ]
+        for name in sorted(blocked):
+            out.append('ci_watch_repo_blocked{repo="%s"} %d' % (name, 1 if blocked[name] else 0))
+        out += [
+            "# HELP ci_last_success_timestamp_seconds When a workflow run last SUCCEEDED in this repo.",
+            "# TYPE ci_last_success_timestamp_seconds gauge",
+        ]
+        for name in sorted(stamps):
+            out.append('ci_last_success_timestamp_seconds{repo="%s"} %d' % (name, stamps[name]))
+        out += collect_provenance()
+        return "\n".join(out) + "\n", ok
+
+
+    def refresh_forever():
+        while True:
+            text, _ = collect()
+            with _state["lock"]:
+                _state["text"] = text
+            time.sleep(INTERVAL)
+
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's contract
+            if self.path.split("?")[0] not in ("/metrics", "/healthz"):
+                self.send_error(404)
+                return
+            with _state["lock"]:
+                body = _state["text"].encode()
+            if self.path.startswith("/healthz"):
+                body = b"ok\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_a):
+            pass  # scrape traffic is not news
+
+
+    def main():
+        # Collect once before listening, so the first scrape is never an empty page
+        # that would look like a healthy exporter with nothing to say.
+        text, _ = collect()
+        with _state["lock"]:
+            _state["text"] = text
+        threading.Thread(target=refresh_forever, daemon=True).start()
+        HTTPServer(("", LISTEN), Handler).serve_forever()
+
+
+    if __name__ == "__main__":
+        main()
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ci-watch
+  namespace: monitoring
+  annotations:
+    # Rotating GITHUB_TOKEN or editing the script is otherwise ignored by the
+    # running process (enforced by the unpublished reload-coverage check).
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ci-watch
+  template:
+    metadata:
+      labels:
+        app: ci-watch
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ci-watch
+          image: python:3.13.18-alpine@sha256:7984cf56ceaddebe4fefeb75d64000b9f45d8b77b11a09b24524da6cdc3af0c8
+          command: ["python3", "/app/exporter.py"]
+          ports:
+            - containerPort: 9465
+              name: metrics
+              protocol: TCP
+          env:
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ci-watch-secrets
+                  key: GITHUB_TOKEN
+            # Worst case (every repo red) ~30 API calls per interval, plus ~3 per
+            # auto-deployed image for provenance, vs a 5000/h budget.
+            - name: CI_WATCH_INTERVAL_SECONDS
+              value: "300"
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /healthz, port: 9465 }
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: script
+          configMap:
+            name: ci-watch-script
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ci-watch
+  namespace: monitoring
+spec:
+  selector:
+    app: ci-watch
+  ports:
+    - name: metrics
+      port: 9465
+      targetPort: 9465

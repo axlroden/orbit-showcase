@@ -1,0 +1,12 @@
+# ZITADEL database on nova-db (owner = the managed zitadel role); start-from-setup
+# migrates as owner, so no admin DB access is needed.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: zitadel
+  namespace: nova
+spec:
+  name: zitadel
+  owner: zitadel
+  cluster:
+    name: nova-db

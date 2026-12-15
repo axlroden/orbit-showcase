@@ -1,0 +1,58 @@
+# kube-flannel-cfg is created by Talos at bootstrap (the DaemonSet is Talos's too).
+# Flux owns only this ConfigMap, and only to carry the pod MTU.
+#
+# Why: flannel VXLAN rides inside KubeSpan. KubeSpan's wireguard link is MTU 1420,
+# flannel.1 was 1450 (ens3 1500 - 50), so every full-size pod packet became a
+# 1500-byte VXLAN datagram that had to be IP-fragmented to enter the tunnel.
+# Measured pod-to-pod across nodes (iperf3, m92 -> umb): ~260 Mbit/s with ~6000
+# retransmits before, ~1150 Mbit/s after. 1370 = 1420 - 50 VXLAN overhead.
+#
+# flanneld has no MTU flag; the CNI delegate "mtu" is what sets the pod veth/bridge.
+# It applies to pods CREATED after the flannel pod re-copies the conflist, so after
+# a change here: `kubectl -n kube-system rollout restart ds/kube-flannel`, then
+# existing pods keep 1450 until they restart.
+#
+# prune: disabled - if this directory is ever reverted, Flux must NOT delete a
+# ConfigMap Talos owns (a missing one stops every new flannel pod).
+# `talosctl upgrade-k8s` rewrites this object from Talos's template; Flux puts the
+# mtu back within one reconcile, but restart kube-flannel again afterwards.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kube-flannel-cfg
+  namespace: kube-system
+  labels:
+    k8s-app: flannel
+    tier: node
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+data:
+  cni-conf.json: |-
+    {
+      "name": "cbr0",
+      "cniVersion": "1.0.0",
+      "plugins": [
+        {
+          "type": "flannel",
+          "delegate": {
+            "hairpinMode": true,
+            "isDefaultGateway": true,
+            "mtu": 1370
+          }
+        },
+        {
+          "type": "portmap",
+          "capabilities": {
+            "portMappings": true
+          }
+        }
+      ]
+    }
+  net-conf.json: |-
+    {
+      "Network": "10.244.0.0/16",
+      "Backend": {
+        "Type": "vxlan",
+        "Port": 4789
+      }
+    }

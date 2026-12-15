@@ -1,0 +1,14 @@
+# Default memory ceiling for anything here that sets none. No CPU limit: it only throttles.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: traefik
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 64Mi
+      default:
+        memory: 512Mi

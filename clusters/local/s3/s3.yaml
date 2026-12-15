@@ -1,0 +1,111 @@
+# In-cluster S3 for the demo: the stand-in for the object stores production
+# backs up to (Backblaze B2, Garage). versitygw serves a plain directory over
+# the S3 API, so there is no cluster to form and no key to import: one process,
+# credentials from a Secret, the bucket is a directory the init container makes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: s3-data
+  namespace: demo-s3
+  annotations:
+    # Same rule as every PVC in production (test/pvc-prune-guard): a prune must
+    # never delete the backups' volume.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: s3
+  namespace: demo-s3
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: demo-s3
+spec:
+  replicas: 1
+  # One writer on a ReadWriteOnce volume: never two pods at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: s3
+    spec:
+      serviceAccountName: s3
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # A bucket is a top-level directory in the POSIX backend. Object data
+        # and the gateway's metadata sit side by side on the one volume, in
+        # subdirectories that the main container mounts as /data and /sidecar.
+        - name: make-bucket
+          image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          command: ["mkdir", "-p", "/vol/data/cnpg-backups", "/vol/sidecar"]
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { memory: 32Mi }
+          volumeMounts:
+            - { name: data, mountPath: /vol }
+      containers:
+        - name: s3
+          image: ghcr.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+          # --sidecar keeps object metadata in files, not extended attributes,
+          # which the node's filesystem may not offer. Without metadata a
+          # multipart upload (every base backup) cannot be completed.
+          args: ["posix", "--sidecar", "/sidecar", "/data"]
+          envFrom:
+            - secretRef:
+                name: s3-root
+          ports:
+            - { name: s3, containerPort: 7070 }
+          readinessProbe:
+            tcpSocket: { port: s3 }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: s3 }
+            periodSeconds: 20
+          securityContext: *hardened
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: data, mountPath: /data, subPath: data }
+            - { name: data, mountPath: /sidecar, subPath: sidecar }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: s3-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: demo-s3
+spec:
+  selector:
+    app.kubernetes.io/name: s3
+  ports:
+    - { name: s3, port: 7070, targetPort: s3 }

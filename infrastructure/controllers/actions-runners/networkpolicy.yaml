@@ -1,0 +1,42 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: actions-runner-controller
+  namespace: actions-runner-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: actions-runners
+    # VictoriaMetrics scraping the controller and listener metrics (release.yaml).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - ports:
+        - { protocol: TCP, port: 443 }
+    # The apiserver is hostNetwork, so only an ipBlock on the three control-plane
+    # node IPs can express it (a pod's egress to a node IP on 6443 otherwise
+    # opens briefly then closes). Never a wider CIDR. Same set as
+    # infrastructure/configs/checks/networkpolicy-node-ips.txt, enforced by
+    # the unpublished check-networkpolicy-node-ips*.sh: fix the mismatch, do not widen
+    # or delete this rule.
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }

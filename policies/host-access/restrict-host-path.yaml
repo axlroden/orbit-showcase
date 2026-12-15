@@ -1,0 +1,46 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-host-path
+  annotations:
+    policies.kyverno.io/title: Pods do not mount host paths
+    policies.kyverno.io/category: Host Access
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      A hostPath volume exposes part of the node filesystem to the pod. Namespaces
+      that need one (node agents, local storage) are waived one by one in policies/exceptions
+      with the reason.
+spec:
+  validationActions:
+  - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+  autogen:
+    podControllers:
+      controllers:
+      - deployments
+      - statefulsets
+      - daemonsets
+      - jobs
+      - cronjobs
+  variables:
+  - name: containers
+    expression: >-
+      object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers
+      : [])
+  validations:
+  - expression: >-
+      !has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))
+    message: hostPath volumes are not allowed.

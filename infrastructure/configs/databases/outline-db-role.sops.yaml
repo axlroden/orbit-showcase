@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: outline-db-role
+    namespace: nova
+type: kubernetes.io/basic-auth
+stringData:
+    password: ENC[AES256_GCM,data:OClsSOC8Yy/Rx7G+mw==,iv:b4WmtfS272T4cJfm9Bv6Dh2c20FgNOSi8BDUaQNCO9M=,tag:qEVvx56c5abAj5/oEwzMCQ==,type:str]
+    username: ENC[AES256_GCM,data:DQhb48K3nxjznRcQPg==,iv:cdCjvu5HxV+vOT/17YMWtmUZhiouWhP3gyTei+6ATso=,tag:kAV+j/W3XoNy+cHtpo6MdA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBWZUR0K1J4ZUxRT2NRcExJ
+            U2FQcDRMQlljOHl6SjNHZzIyUnQ5OE9iRmtFCkwzSXVnUTM1WFRsS2dJZkxzbzVl
+            KytibElVZU1YVWNaYUtsZU5lOENOTUUKLS0tIDExczhKOUZ4cXkwS09EOGpYQmIv
+            MWVQL0ExSW1tWndJbk9pNHpRUnQ3QWcKcd+hmGnsFVlo8fk9xc2nwgV+MfTbi4Zl
+            kb7Z0yzd8fNrJ5md3+Ifr6jlfwzcmUzFV4+JeBERnxUG//J3oiaAaQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:aC1itIGdfGepdoK5/hEWxqSrWpOMu/7XDDp9Vvv6eNPw57tzPF8MgGS+e+hzUSLZw2ulK0zuOUOAH0NSM8sxlAStytc0PNuo82seTiLoT2wyUiuJSfuy03pTHZOJQbIWrQMIdIwM/xedsLhem3QFKMj6xkFfIwM69agTrSTHneI=,iv:rINp4gvrJ6FQouxDTcuaQry5pG8+KBziF4AGwSwJNkc=,tag:QA5MHj9PkKuVfsm2JzPqoA==,type:str]
+    version: 3.13.3

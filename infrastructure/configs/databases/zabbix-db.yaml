@@ -1,0 +1,63 @@
+# Postgres for the Zabbix monitoring engine: a dedicated CNPG cluster, not a role
+# on nova-db, because Zabbix is the only high-write-churn workload (continuous
+# inserts plus housekeeping deletes) and nova-db carries production RADIUS.
+# Not orbit-critical: under node memory pressure this should be evicted before
+# anything guest-facing.
+# Off-site backup is the nightly logical dump only (zabbix-dump-offsite.yaml); no
+# barmanObjectStore on purpose: its physical backups were the largest
+# writer in the capped B2 account. CNPGBackupStale and CNPGWALArchiveFailing in
+# vmalert.yaml exclude this cluster for that reason, so re-adding barman means
+# removing those exclusions.
+# The Namespace lives here, not in the unpublished zabbix app, because infra-configs applies
+# before apps and the Cluster needs it, and it keeps a single writer.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zabbix
+  labels:
+    # CNPG satisfies `restricted` (non-root, drop ALL, RuntimeDefault).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: zabbix-db
+  namespace: zabbix
+  annotations:
+    # Names the logical-dump CronJob; backup-coverage-check verifies it exists. No
+    # native backup here, see header.
+    backup.example.com/offsite: zabbix/zabbix-dump-offsite
+    # Never prune stateful data (prune:true Kustomizations, reclaimPolicy:Delete).
+    # Same guard as nova-db.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  # Primary plus one replica; not orbit-critical data.
+  instances: 2
+  # Same reason as nova-db.yaml: the replica's PV lives on a tainted node
+  # (node-3) and would stay Pending after an eviction without this.
+  affinity:
+    tolerations:
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+  storage:
+    size: 20Gi
+    storageClass: local-path
+  bootstrap:
+    initdb:
+      database: zabbix
+      owner: zabbix
+  # CNPG publishes `zabbix-db-app`; the app consumes it directly, no SOPS secret.
+  postgresql:
+    parameters:
+      # Zabbix tuning for a continuous-insert, bulk-delete poller.
+      max_connections: "200"
+      shared_buffers: 256MB
+      work_mem: 8MB
+      maintenance_work_mem: 128MB
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }

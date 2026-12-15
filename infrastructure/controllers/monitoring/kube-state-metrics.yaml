@@ -1,0 +1,185 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-state-metrics
+  namespace: monitoring
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: kube-state-metrics
+    namespace: flux-system
+  values:
+    # at cpu 10m KSM was CPU-starved on a busy node (node-4,
+    # 64% CPU, PSI some avg10 ~20%). Its /livez handler calls the API server
+    # and missed the 5s probe, so it restarted 77 times in 5 days, and
+    # kube_cronjob_* vanished. A real request gives it cpu shares; the probes
+    # get headroom for the startup list of every resource.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    livenessProbe:
+      initialDelaySeconds: 15
+      timeoutSeconds: 15
+      failureThreshold: 6
+    readinessProbe:
+      initialDelaySeconds: 15
+      timeoutSeconds: 15
+      failureThreshold: 6
+    # Flux Ready conditions are only observable via KSM custom-resource-state;
+    # Flux controllers export no condition metrics.
+    rbac:
+      extraRules:
+        - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+          resources: ["kustomizations"]
+          verbs: ["list", "watch"]
+        - apiGroups: ["source.toolkit.fluxcd.io"]
+          resources: ["gitrepositories", "ocirepositories", "helmrepositories", "buckets"]
+          verbs: ["list", "watch"]
+        - apiGroups: ["helm.toolkit.fluxcd.io"]
+          resources: ["helmreleases"]
+          verbs: ["list", "watch"]
+        - apiGroups: ["image.toolkit.fluxcd.io"]
+          resources: ["imagerepositories", "imagepolicies", "imageupdateautomations"]
+          verbs: ["list", "watch"]
+    customResourceState:
+      enabled: true
+      config:
+        spec:
+          resources:
+            - groupVersionKind:
+                group: kustomize.toolkit.fluxcd.io
+                version: v1
+                kind: Kustomization
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux Kustomization readiness. ready is the status of the Ready condition; ready_reason is why."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        revision: [status, lastAppliedRevision]
+                        suspended: [spec, suspend]
+            # Ready=True here with the Kustomization Ready=False = fetched but not
+            # applied; both False = fetch/auth fault.
+            - groupVersionKind:
+                group: source.toolkit.fluxcd.io
+                version: v1
+                kind: GitRepository
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux GitRepository readiness (the source fetch)."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        revision: [status, artifact, revision]
+                        suspended: [spec, suspend]
+            - groupVersionKind:
+                group: helm.toolkit.fluxcd.io
+                version: v2
+                kind: HelmRelease
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux HelmRelease readiness."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        suspended: [spec, suspend]
+            # The chart sources every HelmRelease pulls, and image automation: a
+            # failing scan, policy or push stops nova/beacon/comet updates
+            # reaching master while every Kustomization stays Ready.
+            - groupVersionKind:
+                group: source.toolkit.fluxcd.io
+                version: v1
+                kind: OCIRepository
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux OCIRepository readiness (chart pulls)."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        suspended: [spec, suspend]
+            - groupVersionKind:
+                group: image.toolkit.fluxcd.io
+                version: v1
+                kind: ImageRepository
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux ImageRepository readiness (registry scan)."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        suspended: [spec, suspend]
+            - groupVersionKind:
+                group: image.toolkit.fluxcd.io
+                version: v1
+                kind: ImagePolicy
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux ImagePolicy readiness (tag selection)."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        suspended: [spec, suspend]
+            - groupVersionKind:
+                group: image.toolkit.fluxcd.io
+                version: v1
+                kind: ImageUpdateAutomation
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux ImageUpdateAutomation readiness (the commit and push to master)."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        suspended: [spec, suspend]

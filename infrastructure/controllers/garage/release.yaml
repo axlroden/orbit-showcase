@@ -1,0 +1,302 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: garage
+  namespace: garage
+  annotations:
+    # S3 store of record. Its PVCs are chart-managed, so pruning this release
+    # would helm-uninstall and delete them all (local-path reclaimPolicy:Delete).
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    # Off-site decision per bucket in clusterConfig.buckets, the same contract
+    # as on a CNPG cluster (infrastructure/configs/checks/backup-coverage.yaml):
+    # offsite.<bucket> is <namespace>/<cronjob> or `none` plus offsite-reason.<bucket>.
+    # A bucket added below without one fails backup-coverage-check.
+    backup.example.com/offsite.outline: garage/offsite-backup
+    backup.example.com/offsite.li-central: none
+    backup.example.com/offsite-reason.li-central: "board decision ticket 2026-11-07: off-site holds databases only; li-central stays single-copy in Garage"
+    backup.example.com/offsite.nova-backups: none
+    backup.example.com/offsite-reason.nova-backups: in-cluster stopgap copy of nova-db dumps; the off-site copy of the same data is nova/pg-dump-offsite
+    backup.example.com/offsite.terraform-state: none
+    backup.example.com/offsite-reason.terraform-state: unused since terraform state moved to Cloudflare R2 (orbit#3); garage/offsite-backup syncs the R2 bucket
+    backup.example.com/offsite.loki: none
+    backup.example.com/offsite-reason.loki: log chunks with 7d retention; telemetry, not a record
+    backup.example.com/offsite.meridian-assets: none
+    backup.example.com/offsite-reason.meridian-assets: published installer media, reproducible from the meridian build
+    backup.example.com/offsite.attic: none
+    backup.example.com/offsite-reason.attic: Nix binary cache, every object rebuildable from source
+spec:
+  interval: 30m
+  timeout: 10m
+  # The post-install configure Job would hang a waiting release.
+  install:
+    disableWait: true
+  upgrade:
+    force: true
+    disableWait: true
+  # Chart hardcodes 50Mi on the configure Job's init containers; copying the
+  # garage binary OOMKills them. As a hook the Job can't be post-rendered, so
+  # helmSync.asHook=false (below) makes this JSON patch reach it (256Mi).
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Job
+              name: garage-configure.*
+            patch: |
+              - op: replace
+                path: /spec/template/spec/initContainers/0/resources/limits/memory
+                value: 256Mi
+              - op: replace
+                path: /spec/template/spec/initContainers/1/resources/limits/memory
+                value: 256Mi
+          # Validate every declared credential format before the first Garage write.
+          - target:
+              kind: Job
+              name: garage-configure.*
+            patch: |
+              - op: add
+                path: /spec/template/spec/initContainers/-
+                value:
+                  name: validate-key-formats
+                  image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+                  command: ["/bin/sh", "-ec"]
+                  args:
+                    - |
+                      for key in "$KEY_ID_ATTIC:$SECRET_KEY_ATTIC" "$KEY_ID_LOKI:$SECRET_KEY_LOKI" "$KEY_ID_OUTLINE:$SECRET_KEY_OUTLINE" "$KEY_ID_TERRAFORM_STATE:$SECRET_KEY_TERRAFORM_STATE" "$KEY_ID_NOVA_BACKUPS:$SECRET_KEY_NOVA_BACKUPS" "$KEY_ID_MERIDIAN_ASSETS:$SECRET_KEY_MERIDIAN_ASSETS" "$KEY_ID_MEDIA_PUBLISH:$SECRET_KEY_MEDIA_PUBLISH"; do
+                        id=${key%%:*}; secret=${key#*:}
+                        echo "$id" | grep -Eq '^GK[0-9a-fA-F]{24}$' || { echo "invalid Garage key id format" >&2; exit 1; }
+                        echo "$secret" | grep -Eq '^[0-9a-fA-F]{64}$' || { echo "invalid Garage secret key format" >&2; exit 1; }
+                      done
+                  env:
+                    - { name: KEY_ID_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: key-id } } }
+                    - { name: SECRET_KEY_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: secret-key } } }
+                    - { name: KEY_ID_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: key-id } } }
+                    - { name: SECRET_KEY_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: secret-key } } }
+                    - { name: KEY_ID_OUTLINE, valueFrom: { secretKeyRef: { name: garage-key-outline, key: key-id } } }
+                    - { name: SECRET_KEY_OUTLINE, valueFrom: { secretKeyRef: { name: garage-key-outline, key: secret-key } } }
+                    - { name: KEY_ID_TERRAFORM_STATE, valueFrom: { secretKeyRef: { name: garage-key-terraform-state, key: key-id } } }
+                    - { name: SECRET_KEY_TERRAFORM_STATE, valueFrom: { secretKeyRef: { name: garage-key-terraform-state, key: secret-key } } }
+                    - { name: KEY_ID_NOVA_BACKUPS, valueFrom: { secretKeyRef: { name: garage-key-nova-backups, key: key-id } } }
+                    - { name: SECRET_KEY_NOVA_BACKUPS, valueFrom: { secretKeyRef: { name: garage-key-nova-backups, key: secret-key } } }
+                    - { name: KEY_ID_MERIDIAN_ASSETS, valueFrom: { secretKeyRef: { name: garage-key-meridian-assets, key: key-id } } }
+                    - { name: SECRET_KEY_MERIDIAN_ASSETS, valueFrom: { secretKeyRef: { name: garage-key-meridian-assets, key: secret-key } } }
+                    - { name: KEY_ID_MEDIA_PUBLISH, valueFrom: { secretKeyRef: { name: garage-key-media-publish, key: key-id } } }
+                    - { name: SECRET_KEY_MEDIA_PUBLISH, valueFrom: { secretKeyRef: { name: garage-key-media-publish, key: secret-key } } }
+          # Signed ListObjectsV2 checks after the imports; prints verdicts only,
+          # no IDs, secrets or bodies.
+          - target:
+              kind: Job
+              name: garage-configure.*
+            patch: |
+              - op: add
+                path: /spec/template/spec/containers/-
+                value:
+                  name: verify-s3-credentials
+                  image: amazon/aws-cli:2.39.3
+                  command: ["/bin/sh", "-ec"]
+                  args:
+                    - |
+                      while [ ! -f /barrier/imports-complete ]; do sleep 2; done
+                      for pair in "attic:$AWS_ACCESS_KEY_ID_ATTIC:$AWS_SECRET_ACCESS_KEY_ATTIC:attic" "loki:$AWS_ACCESS_KEY_ID_LOKI:$AWS_SECRET_ACCESS_KEY_LOKI:loki" "outline:$AWS_ACCESS_KEY_ID_OUTLINE:$AWS_SECRET_ACCESS_KEY_OUTLINE:outline" "terraform-state:$AWS_ACCESS_KEY_ID_TERRAFORM_STATE:$AWS_SECRET_ACCESS_KEY_TERRAFORM_STATE:terraform-state" "nova-backups:$AWS_ACCESS_KEY_ID_NOVA_BACKUPS:$AWS_SECRET_ACCESS_KEY_NOVA_BACKUPS:nova-backups" "meridian-assets:$AWS_ACCESS_KEY_ID_MERIDIAN_ASSETS:$AWS_SECRET_ACCESS_KEY_MERIDIAN_ASSETS:meridian-assets" "media-publish:$AWS_ACCESS_KEY_ID_MEDIA_PUBLISH:$AWS_SECRET_ACCESS_KEY_MEDIA_PUBLISH:meridian-assets"; do
+                        name=${pair%%:*}; rest=${pair#*:}; id=${rest%%:*}; rest=${rest#*:}; secret=${rest%%:*}; bucket=${rest#*:}
+                        AWS_ACCESS_KEY_ID="$id" AWS_SECRET_ACCESS_KEY="$secret" aws s3api list-objects-v2 --bucket "$bucket" --max-items 1 --endpoint-url http://garage.garage.svc.cluster.local:3900 --region garage >/dev/null
+                        echo "AUTH-OK $name"
+                      done
+                  env:
+                    - { name: AWS_ACCESS_KEY_ID_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_OUTLINE, valueFrom: { secretKeyRef: { name: garage-key-outline, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_OUTLINE, valueFrom: { secretKeyRef: { name: garage-key-outline, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_TERRAFORM_STATE, valueFrom: { secretKeyRef: { name: garage-key-terraform-state, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_TERRAFORM_STATE, valueFrom: { secretKeyRef: { name: garage-key-terraform-state, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_NOVA_BACKUPS, valueFrom: { secretKeyRef: { name: garage-key-nova-backups, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_NOVA_BACKUPS, valueFrom: { secretKeyRef: { name: garage-key-nova-backups, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_MERIDIAN_ASSETS, valueFrom: { secretKeyRef: { name: garage-key-meridian-assets, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_MERIDIAN_ASSETS, valueFrom: { secretKeyRef: { name: garage-key-meridian-assets, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_MEDIA_PUBLISH, valueFrom: { secretKeyRef: { name: garage-key-media-publish, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_MEDIA_PUBLISH, valueFrom: { secretKeyRef: { name: garage-key-media-publish, key: secret-key } } }
+                  volumeMounts:
+                    - { name: import-barrier, mountPath: /barrier }
+          - target:
+              kind: Job
+              name: garage-configure.*
+            patch: |
+              - op: replace
+                path: /spec/template/spec/containers/0/command
+                value: ["/bin/sh", "-ec", "/bin/sh /scripts/configure.sh; touch /barrier/imports-complete"]
+              - op: add
+                path: /spec/template/spec/containers/0/volumeMounts/-
+                value: { name: import-barrier, mountPath: /barrier }
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value: { name: import-barrier, emptyDir: {} }
+  chart:
+    spec:
+      chart: garage
+      version: "1.1.0"
+      sourceRef:
+        kind: HelmRepository
+        name: garage-helm
+        namespace: flux-system
+  values:
+    garage:
+      # Credentials come from the SOPS garage-credentials secret.
+      secret:
+        create: false
+        name: garage-credentials
+      # Single node: no redundancy.
+      replicationFactor: "1"
+      s3:
+        api:
+          region: "garage"
+          rootDomain: ".s3.example.com"
+        web:
+          rootDomain: ".web.example.com"
+    deployment:
+      replicaCount: 1
+    persistence:
+      meta:
+        storageClass: local-path
+        size: 1Gi
+      data:
+        storageClass: local-path
+        size: 20Gi
+    livenessProbe:
+      httpGet:
+        path: /health
+        port: 3903
+      initialDelaySeconds: 30
+      periodSeconds: 30
+    readinessProbe:
+      httpGet:
+        path: /health
+        port: 3903
+      initialDelaySeconds: 10
+      periodSeconds: 10
+    # Routing is a Traefik Ingress (ingress.yaml), not Gateway API.
+    gatewayApi:
+      s3:
+        api:
+          enabled: false
+    monitoring:
+      metrics:
+        enabled: false
+        serviceMonitor:
+          enabled: false
+      grafanaDashboard:
+        enabled: false
+    webui:
+      enabled: false
+    clusterConfig:
+      enabled: true
+      # Normal resource, not a Helm hook: a hook failure fails the release and
+      # can't be post-rendered (see postRenderers).
+      helmSync:
+        asHook: false
+      layout:
+        enabled: true
+        zone: dc1
+      buckets:
+        - name: nova-backups
+        - name: terraform-state
+        - name: outline # wiki attachments (private)
+        - name: loki # log chunks/index (14d retention enforced by loki's compactor)
+        # public: anonymous fetch via meridian-assets.web.example.com (the S3
+        # API refuses anonymous reads).
+        - name: meridian-assets
+          public: true
+        # Chunked backend for attic.
+        - name: attic
+        # Declared adoptively (created out-of-band) so a restore recreates it.
+        - name: li-central
+      keys:
+        # Adopts an existing credential: `key import` 409s on an existing id and
+        # the grant is idempotent, so the first run is a no-op. Must match the
+        # live grants (RWO on li-central, no expiry, no bucket creation): a
+        # near-miss becomes the truth on the next reconcile. A malformed value
+        # strands the keys sorted after it.
+        li-collector-key:
+          secretName: garage-key-li-collector-key
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: li-central
+              read: true
+              write: true
+              owner: true
+        attic:
+          secretName: garage-key-attic
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: attic
+              read: true
+              write: true
+              owner: true
+        loki:
+          secretName: garage-key-loki
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: loki
+              read: true
+              write: true
+              owner: true
+        outline:
+          secretName: garage-key-outline
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: outline
+              read: true
+              write: true
+              owner: true
+        terraform-state:
+          secretName: garage-key-terraform-state
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: terraform-state
+              read: true
+              write: true
+              owner: true
+        nova-backups:
+          secretName: garage-key-nova-backups
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: nova-backups
+              read: true
+              write: true
+              owner: true
+        meridian-assets:
+          secretName: garage-key-meridian-assets
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: meridian-assets
+              read: true
+              write: true
+              owner: true
+        # Put-only on this one bucket, deliberately not `owner`: a leak costs the
+        # media, not the bucket.
+        media-publish:
+          secretName: garage-key-media-publish
+          keyId: key-id
+          secretKey: secret-key
+          buckets:
+            - name: meridian-assets
+              read: true
+              write: true
+              owner: false
+      # `key import` 409s in steady state; prove each key via `key info`.
+      extraCommands:
+        - key info attic
+        - key info loki
+        - key info outline
+        - key info terraform-state
+        - key info nova-backups
+        - key info meridian-assets
+        - key info media-publish

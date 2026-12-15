@@ -1,0 +1,21 @@
+# Every CloudNativePG Cluster, the Database CRs co-hosted on nova-db and the
+# role passwords. nova-db.yaml also declares the `nova` Namespace, which is why
+# so much else (backups, checks, the nova app itself) depends on this one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - nova-db.yaml
+  - nova-db-networkpolicy.yaml
+  - outline-db-role.sops.yaml
+  - outline-db.yaml
+  - wg-hub-agent-1-db-role.sops.yaml
+  - wg-hub-agent-2-db-role.sops.yaml
+  - zitadel-db-role.sops.yaml
+  - zitadel-db.yaml
+  - glitchtip-db-role.sops.yaml
+  - glitchtip-db.yaml
+  - zabbix-db.yaml
+  - netbox-db.yaml
+  - diode-hydra-db-role.sops.yaml
+  - diode-db.yaml
+  - keep-db.yaml

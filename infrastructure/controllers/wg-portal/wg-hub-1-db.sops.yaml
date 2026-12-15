@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: wg-hub-1-db
+    namespace: wg-portal
+type: Opaque
+stringData:
+    NOVA_WG_HUB_DATABASE_URL: ENC[AES256_GCM,data:6tS3QMs3L4c5Nu6Z8D1rDQc4729KPZe5WtaX6MI=,iv:HqtZKBJ4w1DJNlu4hGFf8US2pYEeLatPyhCyvujGCXY=,tag:ry+gES8oltKg5kEOAKt1NA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxSy9pWE1qYWErbzJyblNB
+            allhZ1Qxd01vbDJQdFJUQXVsSmFrRGVTT3hZCmtNWDFsVDFzK3FrdHFSb2htU25C
+            ZTlHTCttTWI0TEJNNmVKL092dmFaUncKLS0tIEZERmdnUkR3NnhHaWF1MkVqbEpF
+            L01NelFRQStRb3BxYmExd3pGcVMzZWMKWwiFpYuKIsGuzI38q0Omkg29Wu9Vp1xS
+            yN8aa8LDUNRYTQ0YWG/h/K/QtUDGzUjMRG5u8EKfn2XGZshkKPMnvw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:05Z"
+    mac: ENC[AES256_GCM,data:H6+G9C0j6+gVLYBIWIuUVvloPsG2iays3KwqcxiMmsOBEVMPyacSNblSEHykPi7Bu1NYACgIPUhob55jlmMcmFUp+OoSbBFS/w9SbDsn9d58TWhIbQjBZxo+4UtOgGzmcO2PBidkTxxcnWBIWsNHy7RfemY/lgnNF+DqfbI+SpA=,iv:6vj+497uAgCk+qfOaFFWDFOaHO9hivw61hMqot0ygX8=,tag:cxCSLHL4qi9zTIAKAzAMXw==,type:str]
+    version: 3.13.3

@@ -1,0 +1,35 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: restrict-privileged}
+policies: [../../host-access/restrict-privileged.yaml]
+resources: [resources.yaml]
+results:
+- policy: restrict-privileged
+  resources: [good]
+  kind: Pod
+  result: pass
+- policy: restrict-privileged
+  resources: [good-explicit-false]
+  kind: Pod
+  result: pass
+- policy: restrict-privileged
+  resources: [bad-pod]
+  kind: Pod
+  result: fail
+- policy: restrict-privileged
+  resources: [bad-deployment]
+  kind: Deployment
+  result: fail
+- policy: restrict-privileged
+  resources: [exempt-unifi-os]
+  kind: Pod
+  result: skip
+- policy: restrict-privileged
+  resources: [exempt-actions-runners-orbit-docker]
+  kind: Pod
+  result: skip
+- policy: restrict-privileged
+  resources: [bad-in-unlisted-namespace]
+  kind: Pod
+  result: fail
+exceptions: [../../exceptions/unifi-os.yaml, ../../exceptions/actions-runners-docker.yaml]

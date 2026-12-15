@@ -1,0 +1,13 @@
+# kube-router (NetworkPolicy enforcer), the shared Traefik Middlewares and the k8s.example.com health route.
+# Removing the kube-router line in networking/kustomization.yaml switches
+# enforcement off for the whole cluster; see that file.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-networking
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/networking
+  dependsOn:
+    - name: infra-traefik
+  wait: true

@@ -1,0 +1,12 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: config-checks
+  namespace: flux-system
+spec:
+  path: ./infrastructure/configs/checks
+  dependsOn:
+    - name: config-databases
+    - name: infra-monitoring
+    - name: infra-garage
+  wait: true

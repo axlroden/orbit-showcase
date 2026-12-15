@@ -1,0 +1,12 @@
+# WireGuard hub: nova's wg-hub-agent (hostNetwork) and the hub helpers.
+# Namespace and Kustomization keep the wg-portal name until a rename pass.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-wg-portal
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/wg-portal
+  dependsOn:
+    - name: infra-scheduling
+  wait: true

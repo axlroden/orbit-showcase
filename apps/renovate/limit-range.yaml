@@ -1,0 +1,14 @@
+# Default ceiling, same as every app namespace (comet's unpublished limit-range.yaml).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: renovate
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 64Mi
+      default:
+        memory: 512Mi

@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: diode-hydra-db-role
+    namespace: diode
+type: kubernetes.io/basic-auth
+stringData:
+    password: ENC[AES256_GCM,data:QoYHPM8GyKxSpBHNPw==,iv:VI/j8k0Fj4TCpzkz9GocDHjPM3ZrF7lYFKiKJhY6WxY=,tag:lg2xI8ruyuvGwZzND6Duow==,type:str]
+    username: ENC[AES256_GCM,data:ex02LaX/OEa9Gx8F9w==,iv:wHx8ddTtT4i+or/hU7h3QyDB/N2hVt7LV1Nut0UeSl0=,tag:F6xGK/JY2588vuhUt7l26Q==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBkdFZmdmN0dGlaVW5jYUlQ
+            VThaSkpiQmRBaHBNSVBhSnNPZHloTDloYUdJCmViS290MlBuR3hNcVRFVVg1cjl4
+            TmJHSm1wblkyeXBtNVAzVDhTVW45WmMKLS0tIGJOdStwZlVoSWtoWkVEWUNib2tH
+            WEtLR2NQS3l0M1RDSG50RVFyQ1NmajgK8BkdEfxOxdJ1Cm1y7Ro3hnd+Pq8MHeby
+            a/E5VG8BnUJXVjsN8ZyWDZ5yHDIrMXGA+cVQxwzNPgN4DOzWKM5rzg==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:04Z"
+    mac: ENC[AES256_GCM,data:DECdT7Dyuf5J8i9DKCndWLbwI1jlgk8pqJoDAL3sz4X51OGkSshkj0uEFlwA667K8PoZcTbSZ8buD3vxD5xFPYDwkxPdT8HekfHyj9WeGCMVppkTzEYjkLHpkejT5+gWVPVhjfFmOI5ogAAxD0YZtZVFSWi7UBIKP/74m9lRcL4=,iv:c8q/QDMR57jSoVRIwopuyFxgITz4kHd7ZP5zGbu8F70=,tag:+uxB5E1m3Pmws3Zf1ElBGA==,type:str]
+    version: 3.13.3

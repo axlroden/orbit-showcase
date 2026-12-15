@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# ONE secret-pairing RoleBinding composed into every runner pool, and into base
+# for the `actions-runners` namespace; each includes it and patches the
+# namespace. Do not copy the object.
+#
+# It is not in infrastructure/configs/checks/secret-pairing.yaml with the other
+# bindings because of ordering: infra-configs applies BEFORE actions-runners-base
+# (which creates the namespaces), so a binding there for a not-yet-existing
+# namespace never goes Ready and deadlocks infra-configs, actions-runners-base
+# and everything behind them. Each pool's own Kustomization dependsOn
+# actions-runners-base, so the namespace exists first. The PAIRING_NAMESPACES
+# entry stays in secret-pairing.yaml (it is just an env string).
+resources:
+  - rolebinding.yaml

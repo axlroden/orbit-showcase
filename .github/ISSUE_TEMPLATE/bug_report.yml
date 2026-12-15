@@ -1,0 +1,22 @@
+name: Bug report
+description: A manifest, test or document in this repository is wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong
+      description: The file and what it does versus what it should do.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to see it
+      description: The command and its output, for example `make test` or `kustomize build apps/<name>`.
+      render: shell
+  - type: input
+    id: versions
+    attributes:
+      label: Tool versions
+      description: kustomize, flux, python, make.

@@ -1,0 +1,9 @@
+# Default StorageClass; everything with a PVC depends on it.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-local-path-provisioner
+  namespace: flux-system
+spec:
+  path: ./infrastructure/controllers/local-path-provisioner
+  wait: true

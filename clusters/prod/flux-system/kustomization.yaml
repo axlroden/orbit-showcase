@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- gotk-components.yaml
+- gotk-sync.yaml
+- rbac.yaml
+patches:
+  - path: park-allow-egress.yaml
+  - path: park-allow-scraping.yaml
+  - path: park-allow-webhooks.yaml
+  # The root Kustomization reconciles as cluster-admin explicitly, so the later
+  # --default-service-account change cannot lock it out.
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      kind: Kustomization
+      name: flux-system
+    path: flux-system-sa.yaml
+  - path: pod-security-labels.yaml

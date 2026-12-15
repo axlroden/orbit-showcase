@@ -1,0 +1,23 @@
+# Two replicas each (deployment.yaml, login-deployment.yaml): a drain evicts one pod and the budget
+# keeps the other serving until the replacement is Ready elsewhere.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: zitadel
+  namespace: zitadel
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: zitadel
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: zitadel-login
+  namespace: zitadel
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: zitadel-login

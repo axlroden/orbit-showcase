@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-path-storage
+  labels:
+    # The helper pods mount hostPath volumes, which only `privileged` admits.
+    pod-security.kubernetes.io/enforce: privileged

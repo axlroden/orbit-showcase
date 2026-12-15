@@ -1,0 +1,31 @@
+# Eviction ORDER under memory pressure on the single node: batch first, standard
+# second, critical last, so a runaway builder never takes down the guest path.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: orbit-critical
+value: 1000000
+description: "Guest-facing serving path: traefik, nova, nova-db, wg hub. Evicted last."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: orbit-standard
+value: 100000
+globalDefault: true
+description: "Default for everything not explicitly critical or batch."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: orbit-batch
+value: 1000
+description: "Interruptible work: builder, backup/offsite CronJobs. Evicted first."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: orbit-runner-overflow
+value: 1000
+preemptionPolicy: Never
+description: "CI runner and job pods allowed onto node-2 (ticket, board decision ticket). Equal to orbit-batch so no runner pool preempts another, far below orbit-standard so production pods win on the hub, and never preempts anything itself."

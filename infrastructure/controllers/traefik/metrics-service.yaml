@@ -1,0 +1,14 @@
+# Scrape target for VictoriaMetrics (the chart's Service is disabled because
+# Traefik runs hostNetwork; this one only carries the metrics port).
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik-metrics
+  namespace: traefik
+spec:
+  selector:
+    app.kubernetes.io/name: traefik
+  ports:
+    - name: metrics
+      port: 9101
+      targetPort: 9101

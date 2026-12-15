@@ -1,0 +1,13 @@
+# Webhook Receivers (push-to-live fast path), their tokens, and the ghcr
+# scan credential image automation uses. See clusters/prod/README.md.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: config-flux
+  namespace: flux-system
+spec:
+  path: ./infrastructure/configs/flux
+  dependsOn:
+    - name: infra-traefik
+    - name: config-cert-manager
+  wait: true

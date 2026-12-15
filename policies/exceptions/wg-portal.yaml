@@ -1,0 +1,22 @@
+# Host-access allowlist entry: the reason is the annotation below. Review it with the
+# manifests of the namespace, and delete the exception when the need goes away.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: host-access-wg-portal
+  namespace: kyverno
+  annotations:
+    orbit.io/reason: The WireGuard hub agents own wg interfaces, routes and firewall rules in the node's
+      network namespace (host network, NET_ADMIN) and keep their state in /var/lib/wg-hub-agent on the
+      node.
+spec:
+  policyRefs:
+  - name: restrict-host-network
+    kind: ValidatingPolicy
+  - name: restrict-host-path
+    kind: ValidatingPolicy
+  - name: restrict-net-admin
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: namespace-is-wg-portal
+    expression: object.metadata.namespace == 'wg-portal'

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    # promtail reads pod logs via hostPath (/var/log/pods), which the cluster's
+    # default baseline PSA forbids. The pods themselves stay hardened.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged

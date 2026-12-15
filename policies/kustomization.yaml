@@ -1,0 +1,28 @@
+# Every admission policy, in Audit. Applied by the `policies` Flux Kustomization
+# (clusters/prod/policies.yaml): suspend that one object to stand all of them
+# down at once. The tests under tests/ are not listed here and are not applied.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - pod-security/require-non-root.yaml
+  - pod-security/drop-all-capabilities.yaml
+  - pod-security/disallow-privilege-escalation.yaml
+  - pod-security/require-seccomp-runtime-default.yaml
+  - pod-security/require-readonly-root-filesystem.yaml
+  - workload-hygiene/require-resources.yaml
+  - workload-hygiene/require-readiness-probe.yaml
+  - supply-chain/require-image-digest.yaml
+  - supply-chain/disallow-latest-tag.yaml
+  - supply-chain/verify-orbit-image-signatures.yaml
+  - host-access/restrict-host-network.yaml
+  - host-access/restrict-host-path.yaml
+  - host-access/restrict-privileged.yaml
+  - host-access/restrict-net-admin.yaml
+  - namespaces/require-pod-security-labels.yaml
+  - exceptions/actions-runners-docker.yaml
+  - exceptions/kube-system.yaml
+  - exceptions/local-path-storage.yaml
+  - exceptions/monitoring.yaml
+  - exceptions/traefik.yaml
+  - exceptions/unifi-os.yaml
+  - exceptions/wg-portal.yaml

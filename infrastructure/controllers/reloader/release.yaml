@@ -1,0 +1,22 @@
+# Stakater Reloader: rolls workloads when a consumed Secret/ConfigMap changes.
+# Opt in with `reloader.stakater.com/auto: "true"`.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: reloader
+  namespace: reloader
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: reloader
+    namespace: flux-system
+  values:
+    reloader:
+      deployment:
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 256Mi

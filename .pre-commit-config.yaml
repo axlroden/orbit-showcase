@@ -1,0 +1,41 @@
+# Run once:  pre-commit install
+# Run on everything:  pre-commit run --all-files
+# Hooks that need no cluster and no credentials, in the order they fail fastest.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        args: ["--config=.gitleaks.toml"]
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: ["-c", ".yamllint.yaml"]
+
+  - repo: local
+    hooks:
+      # Renders the Flux entrypoints `make validate` lists and validates them
+      # against the Flux and ecosystem CRD schemas (flux with the schema plugin).
+      - id: flux-schema-validate
+        name: schema-validate the Flux entrypoints
+        entry: make validate
+        language: system
+        pass_filenames: false
+        files: ^(apps|infrastructure|clusters|components)/
+      # Encrypted files must really be encrypted; needs no key.
+      - id: secrets-encrypted
+        name: every Secret is SOPS-encrypted
+        entry: python3 tests/security/secrets-encrypted/check.py
+        language: system
+        pass_filenames: false
+        files: \.(ya?ml|json|env)$

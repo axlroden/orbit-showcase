@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: grafana-proxy
+    namespace: monitoring
+type: Opaque
+stringData:
+    client-id: ENC[AES256_GCM,data:3Vk44WZLB63jmTinwrk=,iv:gfiHLZApU2GiPCoF10AYNtlqN7YBVMVyk/lfc4kKuR4=,tag:3Gkde6aE9ysI2gwqV6be/g==,type:str]
+    client-secret: ENC[AES256_GCM,data:lfwR6wDbhWPy6Jw5Ch2VZ2WX,iv:cqKxRPAJuzH8bC2R/QglGfUasrCVJbBR35NkrNnA+R0=,tag:kReJGh8LHawY7o5gFwtnKg==,type:str]
+    cookie-secret: ENC[AES256_GCM,data:Xklf7Cp/Q5HNzdt6VsHNAjTN,iv:2bkbJ2AHOQKVvTNic8YomMAeWD5o5THZE83dGa2V1AE=,tag:36xU5Ya/emWqNkN3OR2HXw==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSByemlWclQ4QmhmM21BR2x1
+            Z2g2Q0J1d1dVaWhTaFVsS0VSb3piekxZYXdBCm1vSXVWSHNieGl2cXpOQlVKbTNH
+            MWpmeDV6UUNtRVp4aE5QZW4zSktaVXcKLS0tIEVHR2llRmUzcHFBcWFISSs0cUFl
+            VmZBZCtpd281c1N6QStIK0VGaFovd00K/K3floyPbZoAgQPqai+2JLVHo+IDuDc5
+            tmFpDAMJtLHMAXaOEP/3o1a8MkL8XW+kr32jntPnTMnWTWcSpSu4xQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T00:11:05Z"
+    mac: ENC[AES256_GCM,data:lddrr1HSaGvg3y9dRJjwrmqJWgFvMgxHt/ycSOydqr+tAwEP/u7rW+6LXS7UcaZToZ5zMms/zGt/TZtkT5RMn4L0TTxGWDgV0fsDxCPLRT78lNQuLoK3KRz2iqsU0OOQvJ0C+IHtWzzsbDy2rWxgWurCyMHY9S33FY/lEjOzq/k=,iv:0DSRKo6bhrkKToXIrEwPqOB4j4ohNRTuv53ZmGEdtZM=,tag:NqmzAauW/WqAoJ1Ii7iYUw==,type:str]
+    version: 3.13.3

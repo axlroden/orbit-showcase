@@ -1,0 +1,75 @@
+# Flux failure notifications, forwarded to the in-cluster Alertmanager (same
+# inbox as platform alerts). Alerts carry alertname=flux plus the involved object.
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Provider
+metadata:
+  name: alertmanager
+  namespace: flux-system
+spec:
+  type: alertmanager
+  # Alertmanager v2 alerts API.
+  address: http://alertmanager.monitoring.svc:9093/api/v2/alerts/
+---
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Alert
+metadata:
+  name: flux-failures
+  namespace: flux-system
+spec:
+  providerRef:
+    name: alertmanager
+  eventSeverity: info
+  # Severity stays info so recoveries and retries are visible. DependencyNotReady
+  # fires on every healthy deploy (the kustomization chain catches up one
+  # revision at a time); a genuinely stalled chain still surfaces as the failing
+  # dependency's own error event. Matched on message text, without the retry
+  # interval. Progressing is deliberately NOT excluded: a stuck HelmRelease
+  # shows only there.
+  exclusionList:
+    - "Dependencies do not meet ready condition"
+  eventSources:
+    # Kustomization events carry reconcile, prune and SOPS decrypt failures.
+    - kind: Kustomization
+      name: "*"
+    # Image scan, policy and push failures, and the OCI chart sources. All in
+    # flux-system, the Alert's own namespace, which is the default.
+    - { kind: ImageRepository, name: "*" }
+    - { kind: ImagePolicy, name: "*" }
+    - { kind: ImageUpdateAutomation, name: "*" }
+    - { kind: OCIRepository, name: "*" }
+    # HelmReleases live in their apps' namespaces, and `namespace` is matched
+    # EXACTLY: "*" is not a wildcard there. With `namespace: "*"` every
+    # HelmRelease and ImageRepository event was discarded ("no alerts found" in
+    # the notification-controller log) until 2026-11. One entry per namespace;
+    # tests/platform/flux-alert-sources/check.py fails when a HelmRelease (or any kind
+    # above) appears in a namespace this list does not name.
+    - { kind: HelmRelease, name: "*", namespace: actions-runner-system }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-almanac }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-almanac-image }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-beacon }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-beacon-image }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-comet }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-comet-image }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-liftoff }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-liftoff-image }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-meridian }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-meridian-docker }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-meridian-nix }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-nova }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-nova-gate }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-nova-image }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-orbit }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-orbit-docker }
+    - { kind: HelmRelease, name: "*", namespace: actions-runners-orbit-image }
+    - { kind: HelmRelease, name: "*", namespace: cert-manager }
+    - { kind: HelmRelease, name: "*", namespace: cnpg-system }
+    - { kind: HelmRelease, name: "*", namespace: diode }
+    - { kind: HelmRelease, name: "*", namespace: garage }
+    - { kind: HelmRelease, name: "*", namespace: keep }
+    - { kind: HelmRelease, name: "*", namespace: kyverno }
+    - { kind: HelmRelease, name: "*", namespace: kube-system }
+    - { kind: HelmRelease, name: "*", namespace: local-path-storage }
+    - { kind: HelmRelease, name: "*", namespace: monitoring }
+    - { kind: HelmRelease, name: "*", namespace: reloader }
+    - { kind: HelmRelease, name: "*", namespace: traefik }
+    - { kind: HelmRelease, name: "*", namespace: unifi-os }

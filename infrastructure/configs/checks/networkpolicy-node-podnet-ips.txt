@@ -1,0 +1,38 @@
+# The SECOND node address every node has, and the one that actually arrives at
+# a pod when a hostNetwork pod on a DIFFERENT node connects to it.
+#
+# networkpolicy-node-ips.txt lists the nodes' InternalIP (== their public WAN
+# address on this cluster). That address is the source only for traffic that
+# leaves the node. A host-sourced connection to a pod on another node never
+# leaves for the WAN: it is routed into the flannel VXLAN overlay, and the
+# kernel picks the source address of the outgoing interface, which is
+# flannel.1 - the /32 network address of that node's own podCIDR:
+#
+#   $ kubectl exec -n kube-system kube-router-<on .214> -- ip route get 10.244.0.14
+#   10.244.0.14 via 10.244.0.0 dev flannel.1 src 10.244.1.0
+#
+# So an ingress rule that allows only the WAN /32s admits nothing cross-node.
+# It LOOKS correct - the node IPs are right there in the policy - and it is
+# invisible while every hostname resolves to one node, because kube-router
+# short-circuits node-LOCAL host->pod traffic with its own
+# "ADDRTYPE match src-type LOCAL" accept before any policy chain is consulted.
+# Point a 3-origin load balancer at it and two thirds of requests
+# get REJECTed with icmp-port-unreachable, which Traefik reports as a 502.
+#
+# HOW WIDE IS THIS? Exactly as wide as "a host process on some node in this
+# cluster". No pod can hold one of these addresses: flannel gives .1 of each
+# /24 to cni0 and allocates pod IPs from .2 upwards, and .0 is the VXLAN
+# device itself. Pod-to-pod traffic across nodes is NOT rewritten to these -
+# it keeps the pod IP - so this does not silently admit other namespaces'
+# pods. It admits node hosts, which is the trust level a hostNetwork Traefik
+# on all three nodes already requires.
+#
+# One entry per node, in the same order as networkpolicy-node-ips.txt. Derive
+# with `kubectl get nodes -o custom-columns=NAME:.metadata.name,PODCIDR:.spec.podCIDR`
+# and take the network address of each podCIDR. Kept honest against the live
+# cluster by the unpublished check-networkpolicy-node-ips-live.sh and the
+# node-ips-drift CronJob; kept in sync with every consuming manifest by
+# the unpublished check-networkpolicy-node-ips.sh, which runs in `make test`.
+10.244.0.0/32
+10.244.1.0/32
+10.244.2.0/32

@@ -1,0 +1,26 @@
+# Admission policies (policies/), separate from the Kyverno controller so a
+# rollback is one command that leaves the controller and its reports running:
+#
+#   flux suspend kustomization policies
+#   kubectl delete validatingpolicies,imagevalidatingpolicies --all   # only if they must stop NOW
+#
+# Suspending stops Flux reconciling; deleting the policies is what removes
+# them from the webhook. policies/README.md has the whole procedure.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: policies
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: infra-kyverno
+  serviceAccountName: cluster-reconciler
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./policies
+  prune: true
+  wait: true

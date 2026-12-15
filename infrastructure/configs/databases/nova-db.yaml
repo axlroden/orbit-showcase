@@ -1,0 +1,139 @@
+# Shared Postgres (3 CNPG instances) for nova, outline, zitadel and glitchtip.
+# CNPG creates the app credentials in secret `nova-db-app`. local-path
+# pins each PV to its node; failover is a replica promotion, not a pod move.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nova
+  labels:
+    # nova-api binds RADIUS host ports, which baseline PSA forbids.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: nova-db
+  namespace: nova
+  annotations:
+    # Read by the backup-coverage check: every cluster declares its off-site backup
+    # or why it has none.
+    backup.example.com/offsite: nova/pg-dump-offsite
+    # Stateful data: every Flux Kustomization here prunes and local-path is
+    # reclaimPolicy:Delete, so pruning the Cluster would delete the data.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  # Pinned, not the operator default: nova's ci.yml and its runner hook template
+  # (postgres uid) must match this tag.
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  instances: 3
+  # See controllers/scheduling/priorityclasses.yaml.
+  priorityClassName: orbit-critical
+  # Two nodes carry the actions-runner=true:NoSchedule taint. local-path pins a PV
+  # to its node, so without this toleration a replica evicted from one of them
+  # stays Pending forever.
+  affinity:
+    tolerations:
+      - key: actions-runner
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+  storage:
+    size: 20Gi
+    storageClass: local-path
+  postgresql:
+    parameters:
+      # CNPG's 5min default forces a 16MiB WAL segment switch even when idle (4.5GiB/day).
+      # 1h cuts that 12x; busy databases still switch on max_wal_size. Cost reduction
+      # only: it does not fix the B2 account transaction cap.
+      archive_timeout: 1h
+  bootstrap:
+    initdb:
+      database: nova
+      owner: nova
+  # Roles for co-hosted apps; each database is created by the matching Database CR
+  # (<app>-db.yaml), password from the <app>-db-role secret.
+  managed:
+    roles:
+      - name: outline
+        ensure: present
+        login: true
+        passwordSecret:
+          name: outline-db-role
+      - name: zitadel
+        ensure: present
+        login: true
+        # `zitadel init` (the zitadel-setup Job) needs createdb on every run, not just
+        # the first. See the unpublished zitadel-db-role.md.
+        createdb: true # zitadel acts as its own DB admin
+        passwordSecret:
+          name: zitadel-db-role
+      - name: glitchtip
+        ensure: present
+        login: true
+        passwordSecret:
+          name: glitchtip-db-role
+      # wg-portal's role, DROPPED (slice N7). Its database went first (a Database CR
+      # with ensure: absent); an owning role cannot be dropped before that. This
+      # entry can go once managedRolesStatus no longer lists wgportal.
+      - name: wgportal
+        ensure: absent
+      # nova-managed WireGuard hubs, site 1. Reads the site 1 views
+      # and writes wg_hub_applied only; the grants are nova's unpublished wg-hub-grants.yaml.
+      - name: wg_hub_agent_1
+        ensure: present
+        login: true
+        passwordSecret:
+          name: wg-hub-agent-1-db-role
+      # Site 2 (hub 2 on umb-39t, ticket). Same grants shape, site 2 views.
+      - name: wg_hub_agent_2
+        ensure: present
+        login: true
+        passwordSecret:
+          name: wg-hub-agent-2-db-role
+      # Removed roles: deleting a CNPG Database CR retains the database and an owning
+      # role cannot be dropped first. Drop through GitOps in two merges: the Database
+      # CR to ensure: absent, then (once it is gone) the role to ensure: absent and
+      # the CR deleted. Removing an entry here only stops CNPG managing the role.
+      # (plane was retired by hand; wgportal the GitOps way, N7.)
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  # B2 validates the SigV4 region; boto's default us-east-1 fails HeadBucket.
+  env:
+    - name: AWS_DEFAULT_REGION
+      value: eu-central-003
+  # Continuous WAL + nightly base backups go to Backblaze B2 (nova-db-backup.yaml,
+  # secret offsite-backup-b2). pg-dump-offsite adds bounded logical dumps.
+  backup:
+    retentionPolicy: "30d"
+    # This barman store holds a complete copy of the DB including credential columns,
+    # so it was moved off Garage (readable through its S3 API from the cluster
+    # network); see the unpublished backup-encryption-garage.md. Scope: this comment covers where
+    # BARMAN writes. Any new path to Garage needs its own client-side encryption
+    # (Garage has no SSE-S3), as nova-dump-garage-stopgap.yaml now does via rclone
+    # crypt.
+    # Residual: B2 holds the SSE key and the bucket-scoped B2 credential is also in
+    # the cluster, so any holder of it reads these backups in plaintext. pg-dump-offsite's
+    # rclone-crypt tree on the same bucket stays ciphertext. A dedicated bucket and
+    # key is the end state; then destinationPath is a one-line change.
+    # AES256 is a real SSE-S3 setting on B2 (Garage silently ignored it).
+    barmanObjectStore:
+      # Shared bucket: plaintext prefix beside pg-dump-offsite's rclone-crypt tree,
+      # which does not disturb its restore path.
+      destinationPath: s3://maintainer-nova-backups/cnpg/nova-db
+      endpointURL: https://s3.eu-central-003.backblazeb2.com
+      s3Credentials:
+        accessKeyId:
+          name: offsite-backup-b2
+          key: B2_KEY_ID
+        secretAccessKey:
+          name: offsite-backup-b2
+          key: B2_APP_KEY
+      wal:
+        compression: gzip
+        encryption: AES256
+      data:
+        compression: gzip
+        encryption: AES256
