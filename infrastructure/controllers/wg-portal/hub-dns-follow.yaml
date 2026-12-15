@@ -126,6 +126,7 @@ data:
         ip=$(k8s "/api/v1/nodes/$nodes" | jq -r '.status.addresses[] | select(.type == "InternalIP") | .address' | grep -E '^[0-9.]+$' | head -1)
         case " $NODE_IPS " in
           *" $ip "*)
+            unset id cur   # a failed lookup must not reuse the last pass's id and value
             rec=$(cf "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records?type=A&name=$RECORD_NAME") \
               && id=$(printf '%s' "$rec" | jq -r '.result | if length == 1 then .[0].id else empty end') \
               && cur=$(printf '%s' "$rec" | jq -r '.result[0].content')
