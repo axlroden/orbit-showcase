@@ -9,11 +9,11 @@
 # node firewalls trust the hub node's address for etcd, kubelet and VXLAN too. Rules are
 # also removed on TERM, so a rolling restart briefly drops the vSZ rule too.
 #
-# Also the wg1 (staff) masquerade, 10.16.0.0/24 out of wg0 (O3 prep). wg-portal's
-# PostUp installs the same rule on every start and never removes it, so it survives only
-# until the node reboots, and nothing re-adds it once wg-portal is gone. This is the
-# declared owner. It sits AFTER the PostUp copies (appended), so its packet counter stays 0
-# until those are deleted by hand (the unpublished wg-hub-cutover-runbook.md step 1d).
+# Also the wg1 (staff) masquerade, 10.16.0.0/24 out of wg0 (O3 prep). This is its
+# only owner since wg-portal was removed. An uncommented `-s 10.16.0.0/24 -o wg0 -j MASQUERADE`
+# in POSTROUTING is a leftover of wg-portal's PostUp: it sits ahead of this appended rule and
+# takes its traffic, so this counter stays 0 until it is deleted
+# (the unpublished wg-hub-cutover-runbook.md step 1d).
 #
 # Hub 2: the same rules for wg2 (10.15.1.0/24, hub 10.15.1.1) and wg3 (10.16.1.0/24). Hub 2's
 # client_allowed is 10.15.1.0/24 only and 10.244.0.0/16 stays on hub 1's peer, so everything the cluster sends
@@ -42,7 +42,7 @@ spec:
       # Every node: a pinned Deployment stayed behind when the hub moved. Every rule is scoped to hub sources
       # (the 10.15.x.0/24 and 10.16.x.0/24 gateway and staff ranges, or pod sources out of wg2) or to a hub interface,
       # so all of them are inert off the hubs (no such sources, and no wg0 or wg2 there; the backend
-      # accepts the rule without the interface, as three dead PostUp copies on m92 show).
+      # accepts the rule without the interface, as the wg0 and wg2 rules on m92, which has neither, show).
       tolerations:
         - { operator: Exists }
       containers:
