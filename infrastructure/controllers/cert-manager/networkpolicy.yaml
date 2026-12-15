@@ -4,7 +4,7 @@
 #     scripts/check-networkpolicy-node-ips.sh requires; a call to a webhook on another node arrives from
 #     that node's flannel.1 /32. Losing this rule makes every Certificate/Issuer write fail admission.
 #   - VictoriaMetrics scraping the controller's metrics on :9402 (job cert-manager).
-# The cainjector and controller only make outbound calls. Egress stays open (ACME, DNS-01, the apiserver).
+# The cainjector and controller only make outbound calls; default-deny egress below lists them.
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -33,3 +33,49 @@ spec:
       ports:
         - protocol: TCP
           port: 9402
+---
+# Outbound, for the controller, webhook, cainjector and the startupapicheck Job alike:
+#   - the apiserver, which policy sees after DNAT as the node addresses on 6443 (all three Deployments);
+#   - CoreDNS, to resolve the ACME and Cloudflare API names;
+#   - HTTPS to the public internet: Let's Encrypt (both ClusterIssuers) and the Cloudflare API for DNS-01.
+#     Neither has stable addresses, so the rule scopes the port, not the destination;
+#   - 1.1.1.1 and 1.0.0.1 on 53: the DNS-01 self-check asks only those (dns01RecursiveNameserversOnly in
+#     release.yaml), over UDP with a TCP retry for a truncated answer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: cert-manager
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:
+        - ipBlock: { cidr: 1.1.1.1/32 }
+        - ipBlock: { cidr: 1.0.0.1/32 }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }

@@ -3,8 +3,8 @@
 # addresses. Both node address families are carried, as scripts/check-networkpolicy-node-ips.sh requires;
 # a call to an operator pod on another node arrives from that node's flannel.1 /32. Losing this rule makes every
 # Cluster, Backup and ScheduledBackup write fail admission. The operator's own metrics are not scraped
-# (the cnpg job scrapes the database pods), so no monitoring allowance. Egress stays open: the operator
-# reaches every database pod on 8000 and 5432, which the database namespaces' policies already admit.
+# (the cnpg job scrapes the database pods), so no monitoring allowance. Default-deny egress is the second
+# policy below.
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -26,3 +26,33 @@ spec:
       ports:
         - protocol: TCP
           port: 9443
+---
+# The operator needs two outbound flows and nothing else:
+#   - the apiserver, which policy sees after DNAT as the node addresses on 6443;
+#   - the instance manager of every database pod on 8000 (status, pg_controldata, backup, partial WAL
+#     archive and the in-place manager upgrade), dialled by pod IP. That covers every namespace so that a
+#     new database is reachable the day it lands; the database namespaces admit the operator in turn.
+# It resolves no name: the apiserver comes from KUBERNETES_SERVICE_HOST and instances by IP, so no DNS rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: cnpg-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              cnpg.io/podRole: instance
+      ports:
+        - { protocol: TCP, port: 8000 }
