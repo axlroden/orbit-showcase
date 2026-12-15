@@ -1,0 +1,46 @@
+# Default-deny ingress for kube-system. Only CoreDNS (coredns, coredns-offhub) and metrics-server are pod-networked
+# here; the apiserver, controller-manager, scheduler, kube-proxy, flannel and kube-router are hostNetwork, which
+# kube-router never governs (wg-portal's default-deny has selected only hostNetwork pods since it landed). The
+# allow-list is what conntrack on all three nodes showed reaching these pods (2026-12-15), checked against the
+# manifests:
+#   - DNS on 53, UDP and TCP, from any source: every pod in the cluster resolves through it, and so do hostNetwork
+#     pods on other nodes, which arrive from node addresses. Narrowing this would fail resolution cluster-wide.
+#   - VictoriaMetrics scraping CoreDNS on 9153 (job coredns).
+#   - the kube-apiserver calling metrics-server on 10250 for the metrics.k8s.io APIService (kubectl top). The
+#     apiserver is hostNetwork, so it arrives from the node addresses; both families are carried, as
+#     the unpublished check-networkpolicy-node-ips.sh requires, because an apiserver on another node arrives from that
+#     node's flannel.1 /32.
+# CoreDNS's 8080 and 8181 probes come from the pod's own node, which kube-router admits before any policy.
+# Egress stays open (upstream resolvers, the kubelets).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: kube-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9153
+    - from:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports:
+        - protocol: TCP
+          port: 10250
