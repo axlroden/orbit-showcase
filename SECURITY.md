@@ -72,10 +72,10 @@ Listed so you do not have to find them:
 - **Not every image is pinned by digest or signed.** Only the images this repository
   builds are signed; images from other projects are pinned by digest where the chart
   allows it, and the rest are counted in the baseline.
-- **`kubectl` sign-in through OIDC is built but not enabled on the nodes.** The role
-  groups and the API server configuration exist, but until the nodes turn it on,
-  cluster access uses client certificates. While infrastructure Kustomizations still
-  apply as cluster-admin, the operator role is as powerful as platform-admin.
+- **The `kubectl` operator role is as powerful as platform-admin.** Cluster sign-in
+  goes through OIDC, each identity-provider role mapped to a Kubernetes group, with
+  client certificates kept for break-glass. The operator role stays this powerful while
+  infrastructure Kustomizations still apply as cluster-admin.
 - **Self-hosted runners execute pull-request workflows.** Acceptable only because the
   contributors are trusted ([ADR 0008](docs/adr/0008-arc-runner-pools.md)).
 

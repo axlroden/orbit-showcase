@@ -125,8 +125,11 @@ configuration:
       claimMappings:
         username:
           expression: "'oidc:' + claims.email"
+        # Read the roles claim with the optional index: on kube-apiserver 1.36 `'key' in claims`
+        # compiles but fails every sign-in with "no such overload", and has() takes no URN key.
+        # dyn() lets map() walk the role keys.
         groups:
-          expression: "'urn:zitadel:iam:org:project:roles' in claims ? dyn(claims['urn:zitadel:iam:org:project:roles']).map(r, 'oidc:' + r) : []"
+          expression: "dyn(claims[?'urn:zitadel:iam:org:project:roles'].orValue({})).map(r, 'oidc:' + r)"
       userValidationRules:
         - expression: "!user.username.startsWith('system:')"
           message: "an OIDC user may not claim a system: name"

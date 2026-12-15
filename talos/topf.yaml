@@ -55,10 +55,11 @@ data:
   publicSubnet: 198.51.100.0/24
   apiHostname: k8s.example.com
   # kubectl sign-in (the unpublished kubectl-oidc.md). The issuer is the in-cluster ZITADEL. oidcClientId is
-  # the public client id of the `kubectl` application, empty until nova's unpublished zitadel-kubernetes-oidc-job.yaml
-  # has run; while empty the patch renders no OIDC block at all.
+  # the public client id of the `kubectl` application, printed by nova's unpublished zitadel-kubernetes-oidc-job.yaml.
+  # Keep it a quoted string: unquoted, the 18-digit id is a YAML number and can render rounded. Empty, the
+  # patch renders no OIDC block at all, which is how OIDC is turned off.
   oidcIssuer: https://auth.example.com
-  oidcClientId: ""
+  oidcClientId: "403998607235154200"
   nodeIPs:
     - 203.0.113.14
     - 203.0.113.15
