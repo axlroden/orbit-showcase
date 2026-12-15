@@ -1,0 +1,38 @@
+# Default-deny ingress for attic (the Nix binary cache, pod port 8080). Two consumers:
+#   - Traefik: attic.example.com, which the appliances and the CI Nix runners reach through the public
+#     address (the runners' catch-all 443 egress rule), so they arrive as Traefik.
+#   - builder: the nightly cache push uses ATTIC_ENDPOINT=http://attic.attic.svc.cluster.local:8080
+#     (infrastructure/controllers/builder/config.yaml).
+# Traefik is hostNetwork, so the ipBlock group admits it; both node address families are needed
+# (infrastructure/configs/checks/networkpolicy-node-podnet-ips.txt). Egress stays open (Garage S3).
+# Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: attic
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+        - ipBlock: { cidr: 10.244.0.0/32 }
+        - ipBlock: { cidr: 10.244.1.0/32 }
+        - ipBlock: { cidr: 10.244.2.0/32 }
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: builder
+      ports:
+        - protocol: TCP
+          port: 8080
