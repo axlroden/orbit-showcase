@@ -1,8 +1,9 @@
-# Default deny for anything pod-networked here. INERT today: every pod in this
-# namespace is hostNetwork (wg-hub-agent, the hub helpers), which NetworkPolicy
-# never governs. A future pod-networked workload needs both address families
-# (see beacon's unpublished networkpolicy.yaml). Effective restriction for the
-# hostNetwork metrics ports: hub-port-wall.yaml.
+# Default deny for anything pod-networked here. NetworkPolicy never governs the
+# hostNetwork pods (wg-hub-agent and the hub helpers), so both policies here bind
+# only hub-dns-follow and hub-dns-follow-2. A future pod-networked workload that
+# Traefik serves needs both node address families (see
+# beacon's unpublished networkpolicy.yaml). Effective restriction for the hostNetwork
+# metrics ports: hub-port-wall.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -15,3 +16,40 @@ spec:
   ingress:
     - from:
         - podSelector: {} # intra-namespace
+---
+# Default-deny egress. hub-dns-follow and hub-dns-follow-2 read Leases, Pods and Nodes from the apiserver (which
+# policy sees after DNAT as the node addresses on 6443) and patch one record through the Cloudflare API, whose
+# addresses are not stable, so that rule scopes the port, not the destination. Their Cloudflare token can edit
+# the whole zone; this keeps them off every in-cluster service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: wg-portal
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock: { cidr: 203.0.113.14/32 }
+        - ipBlock: { cidr: 203.0.113.15/32 }
+        - ipBlock: { cidr: 203.0.113.17/32 }
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
