@@ -1,17 +1,25 @@
 # ci-watch: alarm for a pipeline that stopped shipping. Hand-built images and
 # push events look identical to CI-built ones in every in-cluster signal, so this
 # asks GitHub directly (last success per repo; zero-step failed jobs = blocked).
-# Needs ci-watch-secrets.sops.yaml (GITHUB_TOKEN) in the same change as the
-# kustomization entry, or the pod sits in CreateContainerConfigError and
-# ScrapeTargetDown fires. Alerts: CIHasNotSucceededAnywhere, CIRunNeverStarted,
+# Needs ci-watch-secrets.sops.yaml (GITHUB_TOKEN, GITHUB_PACKAGES_TOKEN) in the
+# same change as the kustomization entry, or the pod sits in
+# CreateContainerConfigError and ScrapeTargetDown fires. Alerts:
+# CIHasNotSucceededAnywhere, CIRunNeverStarted, CIWatchBlind,
 # ImageProvenanceUnreviewed, ImageProvenanceBlind (vmalert.yaml).
 #
-# TOKEN SCOPE. Besides Actions read, the image-provenance half needs Packages
-# read (ghcr version tags) and Contents read (compare) on nova, beacon, comet,
-# liftoff and almanac. The current token is a classic PAT with repo + packages,
-# which covers both. The scope-down its custody note plans must keep them, and
-# GitHub Packages reads need a classic PAT (read:packages): an Actions-only
-# fine-grained token blinds this half, and ImageProvenanceBlind says so.
+# TWO TOKENS, BOTH READ-ONLY, because no single GitHub token can be both
+# read-only and enough. The package-version list (provenance) accepts only a
+# classic token, and a classic token reads private repositories only with the
+# repo scope, which also pushes to them - to this repo among them, whose
+# master is the cluster. So:
+#   GITHUB_TOKEN           fine-grained, resource owner example-org, all
+#                          repositories, Actions + Contents + Metadata read:
+#                          the repo list, runs, jobs and compare.
+#   GITHUB_PACKAGES_TOKEN  classic, read:packages and no other scope: the
+#                          ghcr package-version list only, where GitHub
+#                          refuses a fine-grained token.
+# The first lapsing fires CIWatchBlind and ImageProvenanceBlind; the second
+# fires ImageProvenanceBlind alone.
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -111,18 +119,19 @@ data:
     INTERVAL = int(os.environ.get("CI_WATCH_INTERVAL_SECONDS", "300"))
     LISTEN = int(os.environ.get("CI_WATCH_LISTEN_PORT", "9465"))
     TOKEN = os.environ.get("GITHUB_TOKEN", "")
+    PACKAGES_TOKEN = os.environ.get("GITHUB_PACKAGES_TOKEN", "")
     API = "https://api.github.com"
 
     _state = {"text": "", "lock": threading.Lock()}
 
 
-    def _fetch(url):
+    def _fetch(url, token):
         """(parsed body, next page URL or None) for one request."""
         req = urllib.request.Request(url, headers={
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "ci-watch",
-            "Authorization": "Bearer " + TOKEN,
+            "Authorization": "Bearer " + token,
         })
         with urllib.request.urlopen(req, timeout=20) as r:
             nxt = re.search(r'<([^>]+)>;\s*rel="next"', r.headers.get("Link") or "")
@@ -130,17 +139,18 @@ data:
 
 
     def _get(path):
-        return _fetch(API + path)[0]
+        return _fetch(API + path, TOKEN)[0]
 
 
-    def _pages(path, key=None):
+    def _pages(path, key=None, token=None):
         """Every item of a list endpoint, following Link rel="next". A list read
         as one page drops what is past it SILENTLY: the org list is sorted by
         creation, newest first, so the 101st repo is the OLDEST one (nova,
         orbit), and ci_watch_repos_scanned would still read a healthy 100."""
         url, items = API + path, []
+        token = TOKEN if token is None else token
         while url:
-            body, url = _fetch(url)
+            body, url = _fetch(url, token)
             items += (body.get(key) or []) if key else body
         return items
 
@@ -201,7 +211,9 @@ data:
         Verifying a GitHub artifact attestation's source ref is the upgrade if
         forgery is in scope."""
         best = None
-        for v in _pages("/orgs/%s/packages/container/%s/versions?per_page=100" % (ORG, package)):
+        versions = _pages("/orgs/%s/packages/container/%s/versions?per_page=100" % (ORG, package),
+                          token=PACKAGES_TOKEN)
+        for v in versions:
             tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
             for t in tags:
                 m = BUILD_TAG.match(t)
@@ -360,7 +372,7 @@ metadata:
   name: ci-watch
   namespace: monitoring
   annotations:
-    # Rotating GITHUB_TOKEN or editing the script is otherwise ignored by the
+    # Rotating either token or editing the script is otherwise ignored by the
     # running process (enforced by the unpublished reload-coverage check).
     reloader.stakater.com/auto: "true"
 spec:
@@ -392,6 +404,11 @@ spec:
                 secretKeyRef:
                   name: ci-watch-secrets
                   key: GITHUB_TOKEN
+            - name: GITHUB_PACKAGES_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ci-watch-secrets
+                  key: GITHUB_PACKAGES_TOKEN
             # Worst case (every repo red) ~30 API calls per interval, plus ~3 per
             # auto-deployed image for provenance, vs a 5000/h budget.
             - name: CI_WATCH_INTERVAL_SECONDS

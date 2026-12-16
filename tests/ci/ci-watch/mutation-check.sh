@@ -216,6 +216,71 @@ else
   fails=$((fails+1))
 fi
 
+# --- M7: read packages with GITHUB_TOKEN. ORB-CIW-20 must catch it. ---------
+# In production that is the fine-grained token, which GitHub refuses on the
+# package-version list, so provenance goes blind.
+python3 - "$MANIFEST" <<'PY7'
+import sys, yaml
+docs = list(yaml.safe_load_all(open(sys.argv[1])))
+for doc in docs:
+    if doc and doc.get("kind") == "ConfigMap" and "exporter.py" in (doc.get("data") or {}):
+        script = doc["data"]["exporter.py"]
+        old = "token=PACKAGES_TOKEN)"
+        assert script.count(old) == 1, "M7 anchor gone"
+        doc["data"]["exporter.py"] = script.replace(old, "token=TOKEN)")
+with open(sys.argv[1], "w") as f:
+    yaml.dump_all(docs, f)
+PY7
+m7_rc_apply=$?
+
+m7_out="$(python3 "$HERE/run.py" 2>&1)"; m7_rc=$?
+restore
+
+if [ "$m7_rc_apply" -ne 0 ]; then
+  echo "  FAIL - M7 packages-wrong-token: the mutation did not apply"
+  fails=$((fails+1))
+elif [ "$m7_rc" -eq 0 ]; then
+  echo "  FAIL - M7 packages-wrong-token: the suite PASSED when packages are read with GITHUB_TOKEN"
+  fails=$((fails+1))
+elif grep -q "FAIL ORB-CIW-20" <<<"$m7_out"; then
+  echo "  ok   - M7 packages-wrong-token is caught by ORB-CIW-20"
+else
+  echo "  FAIL - M7 packages-wrong-token went red, but not on ORB-CIW-20"
+  fails=$((fails+1))
+fi
+
+# --- M8: leak the packages token into metrics. ORB-CIW-08 must catch it. -----
+python3 - "$MANIFEST" <<'PY8'
+import sys, yaml
+docs = list(yaml.safe_load_all(open(sys.argv[1])))
+for doc in docs:
+    if doc and doc.get("kind") == "ConfigMap" and "exporter.py" in (doc.get("data") or {}):
+        script = doc["data"]["exporter.py"]
+        old = "out += collect_provenance()"
+        assert script.count(old) == 1, "M8 anchor gone"
+        doc["data"]["exporter.py"] = script.replace(
+            old, old + '\n    out.append("ci_token_leak{token=\\"" + PACKAGES_TOKEN + "\\"} 1")')
+with open(sys.argv[1], "w") as f:
+    yaml.dump_all(docs, f)
+PY8
+m8_rc_apply=$?
+
+m8_out="$(python3 "$HERE/run.py" 2>&1)"; m8_rc=$?
+restore
+
+if [ "$m8_rc_apply" -ne 0 ]; then
+  echo "  FAIL - M8 packages-token-leak: the mutation did not apply"
+  fails=$((fails+1))
+elif [ "$m8_rc" -eq 0 ]; then
+  echo "  FAIL - M8 packages-token-leak: the suite PASSED when the packages token is in metrics"
+  fails=$((fails+1))
+elif grep -q "FAIL ORB-CIW-08" <<<"$m8_out"; then
+  echo "  ok   - M8 packages-token-leak is caught by ORB-CIW-08"
+else
+  echo "  FAIL - M8 packages-token-leak went red, but not on ORB-CIW-08"
+  fails=$((fails+1))
+fi
+
 # --- verify restore ---------------------------------------------------------
 if [ "$(digest "$MANIFEST")" != "$MANIFEST_SHA" ]; then
   echo "FATAL: $MANIFEST_REL was not restored to its original content."

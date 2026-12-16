@@ -27,9 +27,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 MANIFEST = os.path.join(REPO, "infrastructure/controllers/monitoring/ci-watch.yaml")
 
-EXPECTED_CASES = 19
+EXPECTED_CASES = 20
 AUTOMATION = os.path.join(REPO, "clusters/prod/image-automation.yaml")
 SHA_A, SHA_B, SHA_C, SHA_E = ("a" * 40), ("b" * 40), ("c" * 40), ("e" * 40)
+STUB_TOKEN = "stub-token-not-a-real-credential"
+STUB_PACKAGES_TOKEN = "stub-packages-token-not-a-real-credential"
 _ran = []
 _bad = []
 
@@ -140,6 +142,9 @@ class StubGitHub(http.server.BaseHTTPRequestHandler):
 
     PAGE = 2  # tiny on purpose: every list above spans pages
 
+    # (path, Authorization header) of every request, for ORB-CIW-20.
+    seen = []
+
     def _page(self, items):
         """Slice a list the way GitHub does, with a Link rel="next" header."""
         q = urllib.parse.urlsplit(self.path)
@@ -156,6 +161,7 @@ class StubGitHub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         nxt = None
         path = urllib.parse.urlsplit(self.path).path
+        StubGitHub.seen.append((path, self.headers.get("Authorization")))
         parts = path.strip("/").split("/")
         if "/packages/container/" in path:
             pkg = parts[4]
@@ -220,7 +226,8 @@ def main():
     # string which was never in play is absent, and PASSES AGAINST A REAL LEAK.
     # Found by planting one: the mutant emitted the token into /metrics and the
     # case stayed green. A negative assertion is only worth what its subject is.
-    os.environ["GITHUB_TOKEN"] = "stub-token-not-a-real-credential"
+    os.environ["GITHUB_TOKEN"] = STUB_TOKEN
+    os.environ["GITHUB_PACKAGES_TOKEN"] = STUB_PACKAGES_TOKEN
 
     spec = importlib.util.spec_from_file_location("shipped_exporter", path)
     mod = importlib.util.module_from_spec(spec)
@@ -231,8 +238,8 @@ def main():
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     mod.API = "http://127.0.0.1:%d" % port
-    assert mod.TOKEN == "stub-token-not-a-real-credential", \
-        "the module did not pick up the test token, so ORB-CIW-08 would be vacuous"
+    assert (mod.TOKEN, mod.PACKAGES_TOKEN) == (STUB_TOKEN, STUB_PACKAGES_TOKEN), \
+        "the module did not pick up the test tokens, so ORB-CIW-08 and ORB-CIW-20 would be vacuous"
 
     text, good = mod.collect()
     lines = text.splitlines()
@@ -353,6 +360,20 @@ def main():
         bad("ORB-CIW-17", "an unknown commit reads 0 with query_success 1", [l for l in lines if "provenance" in l])
     almanac_verdict = any(l.startswith('ci_image_provenance_reviewed{app="almanac"') for l in lines)
 
+    # ---- each GitHub call carries the token that can make it ----------------
+    # GitHub's package-version list takes only a classic token, and a classic
+    # token reads private repos only with the repo scope, which can also push.
+    # So the exporter holds two read-only tokens: the classic read:packages one
+    # for the package list, the fine-grained one for everything else. Swap them
+    # and production goes blind on that half with every unit of logic intact.
+    pkg_auth = {a for p, a in StubGitHub.seen if "/packages/container/" in p}
+    other_auth = {a for p, a in StubGitHub.seen if "/packages/container/" not in p}
+    if pkg_auth == {"Bearer " + STUB_PACKAGES_TOKEN} and other_auth == {"Bearer " + STUB_TOKEN}:
+        ok("ORB-CIW-20", "package-version reads carry GITHUB_PACKAGES_TOKEN and every other call GITHUB_TOKEN")
+    else:
+        bad("ORB-CIW-20", "each call carries its own token",
+            "package reads sent %s; other calls sent %s" % (sorted(map(str, pkg_auth)), sorted(map(str, other_auth))))
+
     # ---- 11. AND THE FAILING PATH: loud, not silent -------------------------
     srv.shutdown()
     srv.server_close()  # refuse at once; a bound but unserved socket costs a 20s timeout per call
@@ -398,11 +419,11 @@ def main():
     else:
         bad("ORB-CIW-19", "IMAGES matches image-automation.yaml", "policies=%s exporter=%s" % (policies, shipped))
 
-    # ---- 13. the token never appears anywhere -------------------------------
-    if "stub-token-not-a-real-credential" not in text and "stub-token-not-a-real-credential" not in text2:
-        ok("ORB-CIW-08", "the token never appears in the metrics output, on either path")
+    # ---- 13. no token ever appears anywhere ---------------------------------
+    if not any(t in out for t in (STUB_TOKEN, STUB_PACKAGES_TOKEN) for out in (text, text2)):
+        ok("ORB-CIW-08", "neither token appears in the metrics output, on either path")
     else:
-        bad("ORB-CIW-08", "the token never appears in the metrics output")
+        bad("ORB-CIW-08", "neither token appears in the metrics output")
 
     # ---- 14. the HTTP surface is exactly two paths --------------------------
     mod._state["text"] = text
