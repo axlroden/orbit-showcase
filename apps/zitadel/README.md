@@ -5,9 +5,11 @@ or config), `login-deployment.yaml` (patched login v2, see `login-image/`). Conf
 `message-texts-job.yaml` and `kubernetes-oidc-job.yaml` write instance and project settings through
 the API with the setup token (`setup-pat.sops.yaml`, machine user `zitadel-setup`, an instance
 owner in the `platform` organization). Nothing else reads that token; nova has its own, limited to
-managing users in its organization. The login UI reaches core as machine user `zitadel-login`
-(`IAM_LOGIN_CLIENT`), also in `platform` (`login-secret.sops.yaml`). Nothing that holds an instance
-role, and no account that may hold a `kubernetes` role, belongs in nova's organization.
+managing the hotel users of organization `nova`, which owns no project and gets only Acme's
+`manager` and `viewer` roles through a project grant. The login UI reaches core as machine user
+`zitadel-login` (`IAM_LOGIN_CLIENT`), also in `platform` (`login-secret.sops.yaml`). Nothing that
+holds an instance role, and no account that may hold a `kubernetes` role, belongs outside
+`platform`; no account that holds an app's admin role belongs in `nova`.
 
 ## Email footers
 
