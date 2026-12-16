@@ -2,6 +2,8 @@
 
 Layout: `deployment.yaml` (core, `zitadel start`), `setup-job.yaml` (init and setup, once per image
 or config), `login-deployment.yaml` (patched login v2, see `login-image/`). Config is `zitadel.env`.
+`device-redirect.yaml` has Traefik send the device sign-in address core hands out (`/device`) to
+login v2's device page, since core has no setting for it.
 `message-texts-job.yaml` and `kubernetes-oidc-job.yaml` write instance and project settings through
 the API with the setup token (`setup-pat.sops.yaml`, machine user `zitadel-setup`, an instance
 owner in the `platform` organization). Nothing else reads that token; nova has its own, limited to

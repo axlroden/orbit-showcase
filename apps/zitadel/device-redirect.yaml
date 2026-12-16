@@ -1,0 +1,66 @@
+# Device sign-in (kubelogin and any other device-code client) on the login v2 pages.
+#
+# ZITADEL hands every device-code client verification_uri https://auth.example.com/device, and
+# core answers /device with a redirect to the legacy login's /ui/login/device. That address is
+# fixed in core (UserFormPath = login.EndpointDeviceAuth in internal/api/oidc/device_auth.go, the
+# same from v4.20.0 to upstream main); no setting or instance feature moves it, LoginV2 included.
+# The legacy page cannot use a passkey registered on the v2 pages, and it signs in with whatever
+# session the browser already holds without asking. So Traefik answers both addresses itself and
+# sends the browser to the v2 device page, which offers the browser's accounts to pick from
+# (or a sign-in when it has none). The query is kept: v1 and v2 both read ?user_code=, which the
+# address kubelogin opens (verification_uri_complete) carries, so the code arrives filled in.
+#
+# Only these two exact paths: /ui/login/device/action is the legacy flow's own callback, and the
+# device_authorization endpoint (/oauth/v2/device_authorization) is core's.
+# 302, not permanent: a browser never caches it, so removing this file restores core's own page.
+# Removal, once core sends device sign-in to login v2 itself: this file and its kustomization line.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: device-login-v2
+  namespace: zitadel
+spec:
+  redirectRegex:
+    regex: ^https?://[^/]+/(?:ui/login/)?device(\?.*)?$
+    replacement: https://auth.example.com/ui/v2/login/device${1}
+    permanent: false
+---
+# No cert-manager annotations: the certificate is zitadel-tls, which ingress.yaml requests. A second
+# issuer annotation on the same secret would make cert-manager create a competing Certificate.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: zitadel-device
+  namespace: zitadel
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: zitadel-device-login-v2@kubernetescrd
+    # Traefik ranks routers by rule length, and the rule for Path /device is exactly as long as the
+    # rule for the catch-all PathPrefix / in ingress.yaml, so the tie must be broken here.
+    traefik.ingress.kubernetes.io/router.priority: "100"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [auth.example.com]
+      secretName: zitadel-tls
+  rules:
+    - host: auth.example.com
+      http:
+        paths:
+          # The backend is never reached (the middleware answers first). It is the login because
+          # Traefik drops a route whose Service has no endpoints: with the login down, /device
+          # falls back to core's legacy page instead of a v2 page that cannot load.
+          - path: /device
+            pathType: Exact
+            backend:
+              service:
+                name: zitadel-login
+                port:
+                  number: 3000
+          - path: /ui/login/device
+            pathType: Exact
+            backend:
+              service:
+                name: zitadel-login
+                port:
+                  number: 3000
