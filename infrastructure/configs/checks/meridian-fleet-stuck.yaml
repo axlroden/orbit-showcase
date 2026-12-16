@@ -96,15 +96,44 @@ spec:
                 - |
                   fail() { echo "FATAL: $1" >&2; exit 1; }
 
-                  # Every curl here retries a refused connection inside this
-                  # pod. Network policy is kube-router, which adds a new pod's
+                  # EVERY REQUEST GOES THROUGH connect_retry, because this
+                  # pod's first connection is refused in practically every run.
+                  # Network policy is kube-router, which adds a new pod's
                   # address to a policy a few seconds after the pod starts, so
-                  # a connection made the moment this Job starts can be refused
-                  # by a policy that allows it (measured in
+                  # a connection made the moment this Job starts is refused by
+                  # a policy that allows it (measured in
                   # infrastructure/configs/backups/zabbix-dump-offsite.yaml).
+                  # Measured here: the first call to nova was refused in all
+                  # 61 runs over 30 hours on 2026-12-15 and 2026-12-16.
                   # backoffLimit 0 gives no second pod, and a second pod would
-                  # be just as new. --retry-max-time 20 is under --max-time 30,
-                  # so a request that times out is not repeated.
+                  # be just as new.
+                  #
+                  # The retry is keyed on curl's exit 7 (could not connect),
+                  # not on curl's --retry-connrefused, which retries a failed
+                  # connect only when the OS reports exactly ECONNREFUSED -
+                  # gateway-contact-check failed on 2026-12-15 on a
+                  # first connect that curl did not retry, with that flag set.
+                  # The flag is gone from the curl lines rather than kept beside
+                  # this, since each of its retries would spend up to 20s
+                  # inside one attempt here. Every other exit returns at once,
+                  # so an HTTP error under -f still names its status. curl's
+                  # own --retry still covers DNS failures and 408/429/5xx
+                  # answers, and --retry-max-time 20 is under --max-time 30, so
+                  # a request that times out is not repeated. Ten attempts 2s
+                  # apart give up after about 18s.
+                  connect_retry() { # connect_retry <command...>
+                    conn_try=1
+                    while :; do
+                      conn_rc=0
+                      "$@" || conn_rc=$?
+                      if [ "$conn_rc" -ne 7 ] || [ "$conn_try" -ge 10 ]; then
+                        return "$conn_rc"
+                      fi
+                      echo "could not connect (attempt $conn_try of 10, curl exit 7) - retrying in 2s" >&2
+                      conn_try=$((conn_try + 1))
+                      sleep 2
+                    done
+                  }
 
                   # THE TWO NEW FLOORS ARE VALIDATED, and the question that
                   # earns the code is not "are they validated" but "is there an
@@ -168,7 +197,7 @@ spec:
                       */query) set -- "$@" --data-urlencode "time=$NOW" ;;
                       */query_range) set -- "$@" --data-urlencode "end=$NOW" ;;
                     esac
-                    out=$(curl -sS --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --retry-connrefused -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    out=$(connect_retry curl -sS --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
                       || fail "Loki request to $path failed"
                     echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"
@@ -186,8 +215,16 @@ spec:
                   # whoever reads it to nova's code instead of to the token.
                   # -f turns the HTTP status into an exit code so the failure
                   # is classified where it happens.
-                  metrics=$(printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
-                    | curl -sS -f --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --retry-connrefused --config - "$NOVA/metrics") \
+                  #
+                  # The token reaches curl on stdin, so the pipe sits inside the
+                  # function and every attempt connect_retry makes is sent with
+                  # it; repeating curl alone would retry without the header and
+                  # turn a refused connection into a 401.
+                  nova_metrics() {
+                    printf 'header = "Authorization: Bearer %s"\n' "$NOVA_TOKEN" \
+                      | curl -sS -f --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 --config - "$NOVA/metrics"
+                  }
+                  metrics=$(connect_retry nova_metrics) \
                     || fail "nova metrics request failed - the fleet inventory is unreadable, and an unreadable inventory is not a pass. curl exit 22 is an HTTP error, and the two worth naming are 401 - the NOVA_TOKEN this job carries has drifted apart from the NOVA_METRICS_TOKEN nova holds, two copies of one value - and 503, nova carrying no token at all"
 
                   # The instrument check, kept from the Loki-inventory version
