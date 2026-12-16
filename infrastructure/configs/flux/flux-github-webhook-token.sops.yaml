@@ -4,19 +4,19 @@ metadata:
     name: flux-github-webhook-token
     namespace: flux-system
 stringData:
-    token: ENC[AES256_GCM,data:boO7XzWSwo3yNw==,iv:AviEoRlcMLMh4ycpmMObnlVLvHbHXlhITSf255bg4QU=,tag:UD500XBkHscZKDJIycPhXA==,type:str]
+    token: ENC[AES256_GCM,data:pYBxMT8XapTa1g==,iv:szatMy+SfiHxLLpzMKWIrg3jBlY0mVmgxH8qHr6AFcM=,tag:ke6SSUqa4DxAk5ZhLsKMgw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBZeXQzaS9HRUxyZXFSeHpN
-            cHdmRUU2M3k4a0ZIVzZmRTJ1aERsKzhPNVVvClAwSDA3UEVOMDI1SVJjTHVLVUtQ
-            YjFqRFlnZkw0allnWUVqTGtzVFJXWU0KLS0tIG9Wb3JWOVMwZGZVVTBSQUlGYy9s
-            Zm5RTTlEVmlJcnN0ZWNrUUx1WVE5cTQK2vaaJeCD12HBop8LBz30Y82DVYuN5lXq
-            ULwzz5aF2hqnKltGbHrcrdKs2kS8qy7fteTZWEcLDQe4N/2wtslGRA==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB2dEgwU20xelhhSmY2WnVC
+            SFp4MHNVMzFDOW1NOTZVSHNXL1J2RTZ0SENVCmVEK0JxT2VlRmVGNjVJUUNOaFpi
+            MmN5N3hVWlg4TXhvemdPRzJiblBnMkkKLS0tIDBwN3hiM1JtUW13MEdzRWRNUTZF
+            Uk5uZWdSM1VpczVYWHNidWpnOUl2ZTAK16Ll6/jM0fPNj13A449pWSj8ZbGDdJa7
+            luWx1gm+3WCnVAP8HJcLR2XG8OqdeDMjjcQ+Ttv3oS2kX15LeJvv7w==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-15T17:43:41Z"
-    mac: ENC[AES256_GCM,data:aheuwJhWzXVNEUK8b5q1aIizxh7MGjZt18n7Ne5i+BIkqRYd4vLAO8lx9QcUykRP2DhmXm80r0PArTvYFbwoirjx9uf+QYJ5LBqrSUsgYVxsj28i5Ad8vx2OyXKU6aAJuJXiNYtzvR6xO+wqaxKJ2rxLitcik3v1RCLt5HxY18I=,iv:mrIb4TKw7dLbSVcpXs/CvuqcKNGxXjziSNLDiGfS+Vo=,tag:61OO0idW2o0E/lSlfnpnwg==,type:str]
+    lastmodified: "2026-12-16T13:42:22Z"
+    mac: ENC[AES256_GCM,data:27ea893pgXP4tFM3NQo4lbQSFuWg1q1QzUFeeyJl2O6W0rNTodeJqbCnc+Pa+/QBB5GR6NCb98QhGTIinzt8wh0EjY62/Viz+sGc+kE4myCdBR1deCA4tqASdpTGU5npWfSzehvoGBV0XDMfjwbQaJ7tpRHDnpZUVRazJ+x2z7Q=,iv:KhvtHU5s+kTvXQs2l2tEB67eEQYaUK+lffLA7qUc59Q=,tag:RXUYbeQ5gDqfBAMfRAHneg==,type:str]
     version: 3.13.3

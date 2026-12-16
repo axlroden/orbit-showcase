@@ -1,13 +1,17 @@
 # wg-hub-snat: egress SNAT for the one public destination site gateways reach
 # through the hub: the Ruckus vSZ (203.0.113.11, cannot carry a WG peer).
-# Scoped to that destination only; the hub must not become general egress.
+# Scoped to that destination only; the hub must not become general egress. Rules are
+# removed on TERM, so a rolling restart briefly drops every one of them.
 #
-# the wg1-node-* rules masquerade staff VPN (10.16.0.0/24) to the three node
-# addresses, tcp 6443 and 50000 ONLY, so a wg1 admin peer reaches the Kubernetes and Talos
-# APIs on every node. Far nodes then see the hub node's address as the source (the hub
-# floats; the node firewall allowlists must follow it). Never widen past those ports: the
-# node firewalls trust the hub node's address for etcd, kubelet and VXLAN too. Rules are
-# also removed on TERM, so a rolling restart briefly drops the vSZ rule too.
+# No rule here names a node's public address, and the staff profiles (nova's
+# wg_hubs.client_allowed for staff hubs 101 and 102) route none into the tunnel. Those
+# addresses also serve every public site through lb.example.com, and the hub's staff wall
+# admits no 443 to them, so a profile that routes them cuts its device off from the console,
+# sign-in and Grafana while the tunnel is up. Staff reach the Kubernetes and Talos APIs on
+# the hub address instead (10.16.0.1, 10.16.1.1); the other nodes' Talos APIs through the
+# hub node's apid (`talosctl -e 10.16.0.1 -n <node>`). Masquerading staff traffic to a node
+# address would also make it arrive there as the hub node, which the node firewalls trust
+# for etcd, kubelet and VXLAN.
 #
 # Also the wg1 (staff) masquerade, 10.16.0.0/24 out of wg0 (O3 prep). This is its
 # only owner since wg-portal was removed. An uncommented `-s 10.16.0.0/24 -o wg0 -j MASQUERADE`
@@ -60,13 +64,7 @@ spec:
               wg-hub-snat-vsz2|-s 10.15.1.0/24 -d 203.0.113.11/32
               wg-hub-snat-wg2-pods|-s 10.244.0.0/16 -o wg2
               wg-hub-snat-wg2-staff|-s 10.16.1.0/24 -o wg2
-              wg-hub-snat-wg1|-s 10.16.0.0/24 -o wg0
-              wg-hub-snat-wg1-node-ksr|-s 10.16.0.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
-              wg-hub-snat-wg1-node-m92|-s 10.16.0.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
-              wg-hub-snat-wg1-node-umb|-s 10.16.0.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000
-              wg-hub-snat-wg3-node-ksr|-s 10.16.1.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
-              wg-hub-snat-wg3-node-m92|-s 10.16.1.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
-              wg-hub-snat-wg3-node-umb|-s 10.16.1.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000"
+              wg-hub-snat-wg1|-s 10.16.0.0/24 -o wg0"
               each() { echo "$RULES" | while IFS='|' read -r c s; do
                   [ -n "$c" ] && $1 "POSTROUTING $s -m comment --comment $c -j MASQUERADE"; done; }
               chk() { iptables -t nat -C $1 2>/dev/null; }
@@ -93,13 +91,7 @@ spec:
                   wg-hub-snat-vsz2|-s 10.15.1.0/24 -d 203.0.113.11/32
                   wg-hub-snat-wg2-pods|-s 10.244.0.0/16 -o wg2
                   wg-hub-snat-wg2-staff|-s 10.16.1.0/24 -o wg2
-                  wg-hub-snat-wg1|-s 10.16.0.0/24 -o wg0
-                  wg-hub-snat-wg1-node-ksr|-s 10.16.0.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
-                  wg-hub-snat-wg1-node-m92|-s 10.16.0.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
-                  wg-hub-snat-wg1-node-umb|-s 10.16.0.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000
-                  wg-hub-snat-wg3-node-ksr|-s 10.16.1.0/24 -d 203.0.113.14/32 -p tcp -m multiport --dports 6443,50000
-                  wg-hub-snat-wg3-node-m92|-s 10.16.1.0/24 -d 203.0.113.15/32 -p tcp -m multiport --dports 6443,50000
-                  wg-hub-snat-wg3-node-umb|-s 10.16.1.0/24 -d 203.0.113.17/32 -p tcp -m multiport --dports 6443,50000'
+                  wg-hub-snat-wg1|-s 10.16.0.0/24 -o wg0'
                   echo "$RULES" | while IFS='|' read -r c s; do
                     iptables -t nat -C POSTROUTING $s -m comment --comment $c -j MASQUERADE || exit 1
                   done
