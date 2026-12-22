@@ -85,8 +85,12 @@ section is the source of truth for what the account must contain.
 | `MeridianBoxDown` | no node_exporter samples from a box for >10m (remote-write has no `up`) |
 | `MikrotikBoxDown` | `mktxp_up < 1` or absent for >10m |
 | `BoxDiskFull` | filesystem >85% used for 15m |
+| `BoxInodesFull` | filesystem >85% of its inodes used for 15m |
 | `BoxMemoryHigh` | memory >90% used for 10m |
 | `WANFailoverActive` | box on backup WAN for 2m |
+| `MeridianWANDown` | an uplink has not answered its health check for 10m |
+| `MeridianWANProbeDown` | the health check itself cannot run for 10m |
+| `MeridianGatewayNeverContacted` | enabled in nova for 7 days and never heard from |
 
 `NovaAPIDeploymentDegraded` lives in `platform`, not `boxes`: the group name is
 carried onto the alert as `alertgroup`. Cert expiry is `CertExpiringSoon`

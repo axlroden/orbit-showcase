@@ -1356,10 +1356,10 @@ data:
             annotations:
               summary: "A declared repo's most recent GitHub Actions run completed with ZERO steps - it never actually started (the org billing-block signature), not a code failure. Check https://github.com/organizations/example-org/settings/billing before assuming anything in the failing repo is broken"
           - alert: CIWatchBlind
-            # A watcher that cannot see must say so. Without this, a revoked or
-            # expired token freezes every ci_last_success_timestamp_seconds at
-            # its last good value, which reads as a HEALTHY pipeline forever -
-            # the failure mode where the alarm going quiet looks like good news.
+            # A watcher that cannot see must say so. On a revoked or expired
+            # token ci-watch withdraws every ci_last_success_timestamp_seconds
+            # series, so the staleness rules above have nothing to fire on - the
+            # failure mode where the alarm going quiet looks like good news.
             #
             # 30m, not immediate: a single failed scrape past a GitHub API blip
             # is not worth waking anyone, and the collection interval is 5m, so
@@ -1368,7 +1368,7 @@ data:
             for: 30m
             labels: { severity: warning }
             annotations:
-              summary: "ci-watch cannot reach the GitHub API (token expired, revoked, or rate-limited) - the CI staleness alarm is blind, and its timestamps are frozen rather than fresh"
+              summary: "ci-watch cannot reach the GitHub API (token expired, revoked, or rate-limited) - the CI staleness alarm is blind, and its per-repo series are withdrawn until it can read again"
           - alert: ImageProvenanceUnreviewed
             # Flux deploys the HIGHEST build-<n> tag of each app image, and an
             # app repo's CI can push one from any branch. ci-watch resolves that
@@ -1579,21 +1579,43 @@ data:
               summary: "wg-hub-agent has planned {{ $value }} change(s) on {{ $labels.hub }} for 30m without converging. Read the agent log for the peers and any guard holding them back."
           - alert: WgHubAgentGuardRefused
             # A guard stopped a pass (db unreachable, count mismatch, bad row,
-            # empty table, staff wall, lease, holder unknown). In observe nothing is lost, but the reason is what
-            # cutover would hit.
-            expr: sum by (hub, reason) (increase(wg_hub_agent_guard_refused[15m])) > 0
+            # empty table, staff wall, lease, holder unknown). The hub pods
+            # enforce, so what the guard skipped is a peer change the kernel does not have.
+            #
+            # lease and holder_unknown are refused on EVERY agent restart: the
+            # new hub pod waits out the old pod's 30s lease, and the node role
+            # cannot name a holder until it does. The 2m window makes those two
+            # fire only when the refusals go on for more than 3 minutes.
+            expr: |
+              sum by (hub, reason) (
+                increase(wg_hub_agent_guard_refused{reason!~"lease|holder_unknown"}[15m])
+                or increase(wg_hub_agent_guard_refused{reason=~"lease|holder_unknown"}[2m])
+              ) > 0
             for: 5m
             labels: { severity: warning }
             annotations:
-              summary: "wg-hub-agent guard refused on {{ $labels.hub }}: {{ $labels.reason }}"
+              summary: "wg-hub-agent guard refused on {{ $labels.hub }}: {{ $labels.reason }} - it skipped all or part of its passes, so peer changes there may not have reached WireGuard. The agent log says what was skipped."
+          - alert: WgHubAgentStaffWallDown
+            # The staff wall is the nftables table that holds each staff device
+            # to its access level. 0 means the last pass could not write it (the
+            # one in the kernel, if any, is older than the device list) or could
+            # not cut the open flows of a device that lost access. A new agent
+            # exports no series until its first wall pass, so a restart is quiet.
+            expr: min by (hub) (wg_hub_agent_staff_wall_ok) == 0
+            for: 5m
+            labels: { severity: critical }
+            annotations:
+              summary: "wg-hub-agent has failed for 5m to put the staff VPN wall in force on {{ $labels.hub }} - it could not write the wall, or could not cut the open connections of a device that was revoked or moved to a lower access level. Staff devices may reach more than their level allows; read the agent log on that hub"
           - alert: WgHubAgentDown
             # Not scraped: the hub pod or a node-role pod is gone or hung, and the
-            # two alerts above go quiet with it.
+            # alerts above go quiet with it. A hub pod that is down is already
+            # critical (GuestAuthPathUnavailable, Hub2GuestAuthPathUnavailable),
+            # so this stays a warning. The node role still observes only.
             expr: up{job="wg-hub-agent"} == 0
             for: 10m
             labels: { severity: warning }
             annotations:
-              summary: "wg-hub-agent {{ $labels.instance }} ({{ $labels.agent_role }}) is not scraped for 10m - the shadow soak is not measuring"
+              summary: "wg-hub-agent {{ $labels.instance }} ({{ $labels.agent_role }}) is not scraped for 10m - {{ if eq $labels.agent_role `node` }}only its route report is missing; this role observes and changes nothing{{ else }}the peer, plan and staff wall alerts for that hub are blind, and if the agent itself hangs, new and removed gateways and staff devices do not reach WireGuard there{{ end }}"
           # The helpdesk worker (the unpublished helpdesk-agent app, ticket). Scaled to zero there is no pod, so no
           # scrape target and no `up` series: the Deployment's own availability (kube-state-metrics) is
           # what sees it. Zammad keeps retrying and the worker's sweep catches up on return, so a short
@@ -1817,13 +1839,20 @@ data:
             # difference is the subject, not the expression.
             #
             # THE DECLARED SUBJECT CLOSES THE 6h DECAY (G5c). The second arm pages
-            # a box in the DECLARED fleet (nova_gateway_enrolled{kind="meridian"})
-            # that has no node_time_seconds left in the 6h window, so a box still
+            # a box in the DECLARED fleet that nova has heard from
+            # (nova_gateway_last_seen_timestamp_seconds{kind="meridian"}: enabled,
+            # not retired, contacted) and that has no node_time_seconds left in the 6h window, so a box still
             # in that set pages for as long as it is down, and a box removed from
             # it (a decommission) clears once the first arm's window passes. A
             # box nova does not declare keeps the old 6h decay. If nova itself
             # stops publishing, the second arm goes quiet and the rule falls back
-            # to the first. Cases ORB-ALERT-BOXES-65..67.
+            # to the first. Cases ORB-ALERT-BOXES-65..69.
+            #
+            # A gateway created before its installation has never contacted nova,
+            # so it is not "down": MeridianGatewayNeverContacted owns it. offset
+            # 15m gives a freshly claimed box time to restart its Alloy with the
+            # new NAS id. It is an offset and not a second rule with a for:,
+            # which would resolve and re-fire the alert at the 6h handover.
             #
             # {job="node"} IS LOAD-BEARING. Unfiltered, node_time_seconds also
             # matches the CLUSTER's own node-exporter, which carries no
@@ -1877,10 +1906,18 @@ data:
             # The values are equal (nas_identifier == nas for meridian boxes), so
             # relabelling nas -> nas_identifier is sound. Cases ORB-ALERT-BOXES-57
             # (non-lab still fires - the control) and 58 (lab excluded).
-            expr: ((time() - max by (nas_identifier) (last_over_time(node_time_seconds{job="node",nas_identifier!=""}[6h]))) > 600 or max by (nas_identifier) (label_replace(nova_gateway_enrolled{kind="meridian"}, "nas_identifier", "$1", "nas", "(.+)")) unless on(nas_identifier) max by (nas_identifier) (last_over_time(node_time_seconds{job="node",nas_identifier!=""}[6h]))) unless on(nas_identifier) label_replace(nova_gateway_lab, "nas_identifier", "$1", "nas", "(.*)")
+            expr: ((time() - max by (nas_identifier) (last_over_time(node_time_seconds{job="node",nas_identifier!=""}[6h]))) > 600 or max by (nas_identifier) (label_replace(nova_gateway_last_seen_timestamp_seconds{kind="meridian"} offset 15m, "nas_identifier", "$1", "nas", "(.+)")) unless on(nas_identifier) max by (nas_identifier) (last_over_time(node_time_seconds{job="node",nas_identifier!=""}[6h]))) unless on(nas_identifier) label_replace(nova_gateway_lab, "nas_identifier", "$1", "nas", "(.*)")
             for: 0m
             labels: { severity: critical }
             annotations: { summary: "meridian box {{ $labels.nas_identifier }} no metrics >10m (offline?)" }
+          - alert: MeridianGatewayNeverContacted
+            # Enabled in nova, never heard from: not installed yet, or installed
+            # and unable to reach nova. Not an outage, so a warning, and 7d
+            # leaves room for a gateway entered ahead of its installation.
+            expr: max by (nas, wg_ip) (nova_gateway_enrolled{kind="meridian"}) unless on(nas, wg_ip) nova_gateway_last_seen_timestamp_seconds unless on(nas, wg_ip) nova_gateway_lab
+            for: 7d
+            labels: { severity: warning }
+            annotations: { summary: "meridian gateway {{ $labels.nas }} ({{ $labels.wg_ip }}) has been enabled in nova for 7 days and nova has never heard from it - finish its installation, or disable it" }
           - alert: MikrotikGatewayContactLost
             # A MikroTik gateway nova's poll can no longer reach. A polled kind
             # has NO other nova-side liveness: a MikroTik runs no node-exporter
@@ -2037,6 +2074,17 @@ data:
             for: 15m
             labels: { severity: warning }
             annotations: { summary: "box {{ $labels.nas_identifier }} disk {{ $labels.mountpoint }} >85% full" }
+          - alert: BoxInodesFull
+            # The disk-full incident on record ran out of INODES at 69% of bytes
+            # (meridian modules/nix-gc.nix), which BoxDiskFull cannot see. A
+            # filesystem without a fixed inode table reports 0 of 0, which is
+            # NaN here and never fires.
+            expr: |
+              (1 - (node_filesystem_files_free{job="node",fstype!~"tmpfs|overlay|squashfs",mountpoint=~"/|/nix|/data"}
+                    / node_filesystem_files{job="node",fstype!~"tmpfs|overlay|squashfs",mountpoint=~"/|/nix|/data"})) > 0.85
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "box {{ $labels.nas_identifier }} disk {{ $labels.mountpoint }} has used >85% of its inodes - writes fail at 100% even with bytes free" }
           - alert: BoxMemoryHigh
             # Box memory over 90% used (meridian node_exporter).
             #
@@ -2196,51 +2244,37 @@ data:
             for: 15m
             labels: { severity: warning }
             annotations: { summary: "box {{ $labels.nas_identifier }} declares uplinks but reports no per-uplink WAN health - the exporter regressed partially" }
+          - alert: MeridianWANDown
+            # A DEAD LINE. The two series are a pair (meridian
+            # internal/wan/metrics.go): probe_ok says the health check RAN, wan_up
+            # says the track host answered it. wan_up means something only while
+            # probe_ok is 1; probe_ok 0 is MeridianWANProbeDown below.
+            #
+            # A box on two uplinks that loses one keeps serving on the other and
+            # stays healthy on every other signal, so without this the NEXT
+            # failure is an outage nobody knew was one line away.
+            #
+            # NO SEPARATE LIVENESS GUARD: `== 0` needs the series present, and an
+            # offline box publishes none, so a box that is down is
+            # MeridianBoxDown's alone. If the PRIMARY dies, WANFailoverActive says
+            # "on backup" and this says which uplink died; that overlap is
+            # deliberate. Per (nas_identifier, wan, iface). Warning, not critical:
+            # the box is degraded, not down. 10m so a brief flap does not page.
+            expr: meridian_wan_up == 0 and meridian_wan_probe_ok == 1
+            for: 10m
+            labels: { severity: warning }
+            annotations:
+              summary: "box {{ $labels.nas_identifier }} uplink {{ $labels.wan }} ({{ $labels.iface }}) has not answered its health check for 10m - the line is down. A site with another uplink runs on that one with less or no redundancy left; check the line and the ISP."
           - alert: MeridianWANProbeDown
-            # A tracked uplink is FAILING ITS REACHABILITY PROBE while the box
-            # itself is healthy. meridian_wan_probe_ok is 1 when the uplink can
-            # reach the internet and 0 when it cannot - distinct from
-            # meridian_wan_up (the link is administratively up) and
-            # meridian_wan_active (this uplink is the one currently routing).
-            # A link can be up and active and still fail its probe, and until
-            # now nothing watched that: a box on two uplinks loses one silently,
-            # keeps serving on the other, stays healthy on every existing
-            # signal, and the NEXT uplink failure is then a surprise outage
-            # with no warning that redundancy was already gone. On a single-WAN
-            # box a probe failure is an outage the box cannot self-report,
-            # because the box reaches nova over that same path only if failover
-            # or a second route carries it.
-            #
-            # NO SEPARATE LIVENESS GUARD, BY THE SAME REASONING AS
-            # MeridianExporterSilent: `== 0` needs the series present, and an
-            # offline box stops publishing meridian_wan_probe_ok entirely, so
-            # this cannot fire for a box that is down - that is MeridianBoxDown's
-            # job, and firing both for one offline box is the double-alert the
-            # rest of this group is careful to avoid. The series being present
-            # at 0 IS the proof the box is alive and the uplink is not.
-            #
-            # RELATION TO WANFailoverActive, which is deliberate not accidental:
-            # if the PRIMARY probe fails and failover moves to backup, that rule
-            # says "on backup" and this one says WHICH uplink died, by iface.
-            # They are different facts and a primary failure lighting both is
-            # acceptable; suppressing this one when failed-over would blind the
-            # case that matters most - the BACKUP probe failing (pure redundancy
-            # loss, no failover, no other signal) and both uplinks failing at
-            # once. Per (nas_identifier, wan, iface) so a two-uplink box names
-            # exactly which one is dead. Warning, not critical: the box is still
-            # serving; it is degraded, not down. 10m so a single reprobe cycle
-            # or a brief flap does not page.
-            #
-            # UNLIKE MeridianWANMetricsPartial above, this CAN fire in
-            # production today: meridian_wan_probe_ok is emitted for the primary
-            # uplink on the live boxes (measured 2026-08-25, vm900 primary=1),
-            # so a real probe failure would trip it now, not only once failover
-            # config is scheduled.
+            # THE CHECKER is broken, not the line: probe_ok 0 means the health
+            # check could not run (ping missing from the agent's PATH, once). The
+            # box then carries the uplink at its last known state, so a dead line
+            # is neither reported nor failed over.
             expr: meridian_wan_probe_ok == 0
             for: 10m
             labels: { severity: warning }
             annotations:
-              summary: "box {{ $labels.nas_identifier }} uplink {{ $labels.wan }} ({{ $labels.iface }}) is failing its reachability probe for 10m - the link is up to the box but cannot reach the internet. On a multi-WAN box this is silent redundancy loss; the box stays healthy on every other signal while running on its remaining uplink."
+              summary: "box {{ $labels.nas_identifier }} uplink {{ $labels.wan }} ({{ $labels.iface }}): the WAN health check has not been able to run for 10m, so the box carries this line at its last known state and will not fail over from it. Fix the checker on the box, not the line."
           - alert: MeridianClockNotDisciplined
             # THE GATEWAY HALF OF THE CLOCK STORY. NodeClockNotSynchronising in
             # the platform group covers job="node-exporter", which is the
