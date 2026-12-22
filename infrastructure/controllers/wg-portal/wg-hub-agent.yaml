@@ -141,7 +141,11 @@ spec:
         - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
-          # nova master 7ebff7d1, build-2952 (nova#975: no removal budget, floor or
+          # build-3344, nova#1126: the gateway wall, an nftables table wghub_gateway_<if>
+          # that COUNTS and logs traffic one hotel's gateway opens to another's. It drops
+          # only on hubs named in --gateway-wall-hubs, which is not set. Its rollback: pin
+          # build-2952 back AND delete the table on the hub node (it outlives the pod).
+          # Since build-2952 (nova#975: no removal budget, floor or
           # two-pass wait). Since build-2946, nova#972: wg_hub_applied.unwanted, for
           # the console's Applying/Revoking; needs migration 0273, live 2026-11-11).
           # Since build-2943, nova#971: the staff wall, which
@@ -150,7 +154,7 @@ spec:
           # wg-hub-agent-image workflow output. Rollback of the wall: pin
           # build-2793 back AND `nft delete table ip wghub_staff_wg1` on the hub
           # node (the table outlives the pod on purpose).
-          image: ghcr.io/example-org/wg-hub-agent:build-2952@sha256:6d0ec787bd1768b708d2fd5d2021545f7b70408c851828fff4c5e9d83535f570
+          image: ghcr.io/example-org/wg-hub-agent:build-3344@sha256:38bc091b0470c8ad1681bf1313bfab230979b567124617e735d851e5929aedc2
           # --enforce-hubs=1,101: ENFORCE wg0 (hub id 1, since ticket window 1) and wg1, the staff hub (id 101, window 2,
           # runbook step 4d). Merge it with wg-portal still running for wg1: the first pass must plan ZERO (wg1 holds 3 peers,
           # the kernel and nova-db agree). Anything else: revert this line and follow the Rollback section.
@@ -264,10 +268,7 @@ spec:
         - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
-          # build-3344 (nova#1126), one step ahead of hub 1 while it proves itself. It writes the gateway wall, the
-          # nftables table wghub_gateway_wg2, which COUNTS and logs traffic one hotel's gateway opens to another's. It
-          # drops only on hubs named in --gateway-wall-hubs, which is not set. Rollback: pin the hub 1 image again AND
-          # `nft delete table ip wghub_gateway_wg2` on this node (the table outlives the pod on purpose).
+          # Same image as the hub 1 agent (see its comment); its gateway wall is wghub_gateway_wg2.
           image: ghcr.io/example-org/wg-hub-agent:build-3344@sha256:38bc091b0470c8ad1681bf1313bfab230979b567124617e735d851e5929aedc2
           # --enforce-hubs=2,102: wg2 (gateways, hub id 2) and wg3 (staff, id 102). enabled = false on the wg_hubs rows
           # (until ticket step 3) does NOT keep the pod idle: wg_hub_settings_2 does not filter on it, so once the pod
@@ -335,7 +336,7 @@ spec:
         - { operator: Exists }
       containers:
         - name: agent
-          image: ghcr.io/example-org/wg-hub-agent:build-2952@sha256:6d0ec787bd1768b708d2fd5d2021545f7b70408c851828fff4c5e9d83535f570
+          image: ghcr.io/example-org/wg-hub-agent:build-3344@sha256:38bc091b0470c8ad1681bf1313bfab230979b567124617e735d851e5929aedc2
           # --mode is NOT set: observe is the default and must stay so until O3.
           args:
             - --role=node
