@@ -1,7 +1,7 @@
 # Default-deny ingress for garage; consumers are allow-listed explicitly:
 #   - traefik: S3 API (3900) and website (3902), including apps using
 #     https://s3.example.com;
-#   - nova: CNPG WAL archiving and base backups (3900);
+#   - nova: the nova-dump-garage-stopgap CronJob (3900); drop the rule with that job;
 #   - monitoring: loki chunks (3900), garage admin metrics scrape (3903);
 #   - intra-namespace: offsite-backup CronJob and garage-configure Job.
 # Add any new direct consumer here. Default-deny egress is further down.

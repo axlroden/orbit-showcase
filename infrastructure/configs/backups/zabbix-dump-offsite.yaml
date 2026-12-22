@@ -7,8 +7,7 @@
 # History and trends are dumped as empty tables (schema only): re-pollable and the
 # part that grows without bound. A restore yields a working Zabbix without past
 # measurements.
-# Complements barman (zabbix-db.yaml): barman gives PITR; this is a portable
-# snapshot that needs no CNPG operator.
+# The only backup of zabbix-db: it has no barman store (zabbix-db.yaml).
 # A separate job, not a database in pg-dump-offsite: zabbix-db is a different
 # cluster and namespace, and folding it in would copy its credential into a job
 # that holds production RADIUS credentials.

@@ -6,8 +6,8 @@
 # cap (one HeadObject per object per night) and failed every DB dump.
 # A new large bucket here must pass `--size-only` to sync_bucket (tests/data/offsite-backup-guard).
 # meridian-assets, attic and loki are reproducible and skipped. The DATABASE is
-# not mirrored here: barman's physical store stays on-node and pg-dump-offsite
-# provides the bounded off-site copy.
+# not mirrored here: barman writes nova-db to B2 itself (../databases/nova-db.yaml)
+# and pg-dump-offsite adds the bounded logical copy.
 # Source creds are the per-bucket Garage keys; destination creds are in
 # offsite-backup-b2 (SOPS). Runs in the garage namespace to mount those keys.
 # `rclone sync` makes B2 match the source, so protection against deletes comes
@@ -19,7 +19,7 @@ metadata:
   name: offsite-backup
   namespace: garage
 spec:
-  # After the nightly CNPG base backup has landed.
+  # Before the nova-db base backup (03:30) and the dump jobs (from 03:40).
   schedule: "20 3 * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3

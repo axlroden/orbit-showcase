@@ -1,0 +1,53 @@
+# nova-db rebuilt from its B2 backup instead of starting empty. NOT DEPLOYED: no
+# Flux Kustomization points here until ../databases/ks.yaml is switched to this
+# path during a rebuild. The unpublished disaster-recovery.md has the order and the
+# drill; the unpublished nova-db-recovery check keeps this in step with ../databases/nova-db.yaml.
+#
+# The recovered cluster archives under a NEW serverName. CNPG refuses to archive
+# into a path that already holds WAL, and the old path must stay untouched because
+# it is what the recovery reads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../databases
+patches:
+  - target:
+      group: postgresql.cnpg.io
+      kind: Cluster
+      name: nova-db
+    patch: |-
+      - op: replace
+        path: /spec/bootstrap
+        value:
+          recovery:
+            source: nova-db
+            # Without these two CNPG does not set the password in nova-db-app.
+            database: nova
+            owner: nova
+            # Newest WAL in B2 by default. To stop earlier:
+            # recoveryTarget:
+            #   targetTime: "2026-01-31 14:55:00+00"
+      - op: add
+        path: /spec/externalClusters
+        value:
+          - name: nova-db
+            barmanObjectStore:
+              serverName: nova-db
+              destinationPath: s3://maintainer-nova-backups/cnpg/nova-db
+              endpointURL: https://s3.eu-central-003.backblazeb2.com
+              s3Credentials:
+                accessKeyId:
+                  name: offsite-backup-b2
+                  key: B2_KEY_ID
+                secretAccessKey:
+                  name: offsite-backup-b2
+                  key: B2_APP_KEY
+              wal:
+                compression: gzip
+                encryption: AES256
+              data:
+                compression: gzip
+                encryption: AES256
+      - op: add
+        path: /spec/backup/barmanObjectStore/serverName
+        value: nova-db-r1

@@ -1,7 +1,8 @@
 # Off-site logical DB backup: a nightly pg_dump of EVERY database on the cluster,
 # shipped encrypted to B2, last 7 of each kept. A deliberately small, daily DR
-# floor (one file per database: gunzip | psql); point-in-time recovery stays in
-# barman. Dumping every database matters: a nova-only scope once left the IdP and
+# floor (one custom-format file per database); point-in-time recovery is barman's
+# (../databases/nova-db.yaml, also in B2). Restore commands:
+# the unpublished disaster-recovery.md. Dumping every database matters: a nova-only scope once left the IdP and
 # the wiki off-node while the job reported success.
 # An initContainer dumps to an emptyDir; the main container uploads through rclone
 # crypt, so B2 sees only ciphertext.
@@ -59,7 +60,7 @@ spec:
                   # tables (radius_acct usage history, guest_samples traffic) so
                   # B2 stays tiny and bounded regardless of fleet growth. Their
                   # SCHEMA is still dumped (a restore recreates them empty), and
-                  # their data still lives in barman/Garage on-node. What stays
+                  # their data is in the barman backup in B2. What stays
                   # in the off-site dump is the operational core needed to resume
                   # business: hotels, packages, vouchers, sessions, devices,
                   # users, PMS. To also keep history off-site, drop these flags.
@@ -102,9 +103,6 @@ spec:
                     fi
                     sleep 2
                   done
-                  # An `[ ... ] && echo` here would abort the whole script under
-                  # `sh -eu` on the NORMAL path: when i is 0 the AND-list exits
-                  # non-zero, and -e kills the job before it dumps anything.
                   if [ "$i" -gt 0 ]; then
                     echo "nova-db-rw reachable after $i retries"
                   fi

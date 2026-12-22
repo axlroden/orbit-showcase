@@ -1,5 +1,5 @@
-# Nightly base backup of nova-db to B2 (WAL archiving is continuous). Restore: a
-# new Cluster with bootstrap.recovery on the same barmanObjectStore.
+# Nightly base backup of nova-db to B2 (WAL archiving is continuous). Restore:
+# ../databases-recovery, by the unpublished disaster-recovery.md.
 # Nightly on purpose: this is the product DB's only off-site PITR chain and bases
 # are tiny; weekly would trade a 7-day WAL replay for megabytes.
 apiVersion: postgresql.cnpg.io/v1
