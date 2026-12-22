@@ -264,8 +264,11 @@ spec:
         - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
-          # Same image as the hub 1 agent (see its comment); bump both together.
-          image: ghcr.io/example-org/wg-hub-agent:build-2952@sha256:6d0ec787bd1768b708d2fd5d2021545f7b70408c851828fff4c5e9d83535f570
+          # build-3344 (nova#1126), one step ahead of hub 1 while it proves itself. It writes the gateway wall, the
+          # nftables table wghub_gateway_wg2, which COUNTS and logs traffic one hotel's gateway opens to another's. It
+          # drops only on hubs named in --gateway-wall-hubs, which is not set. Rollback: pin the hub 1 image again AND
+          # `nft delete table ip wghub_gateway_wg2` on this node (the table outlives the pod on purpose).
+          image: ghcr.io/example-org/wg-hub-agent:build-3344@sha256:38bc091b0470c8ad1681bf1313bfab230979b567124617e735d851e5929aedc2
           # --enforce-hubs=2,102: wg2 (gateways, hub id 2) and wg3 (staff, id 102). enabled = false on the wg_hubs rows
           # (until ticket step 3) does NOT keep the pod idle: wg_hub_settings_2 does not filter on it, so once the pod
           # holds its Lease the first pass writes the nft table wghub_staff_wg3 and brings up wg2 (10.15.1.1/24, UDP
