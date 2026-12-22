@@ -156,7 +156,7 @@ spec:
                 - targets: ["vmalert.monitoring.svc:8880"]
             # nova-api metrics, one target per replica by pod SD: through the ClusterIP each scrape hit a
             # random replica, so per-replica counters interleaved into one series. Rules that read a
-            # value every replica exports aggregate away instance/pod. RADIUS is nova-radius, not scraped here.
+            # value every replica exports aggregate away instance/pod. RADIUS is the nova-radius job below.
             # NovaAPIDeploymentDegraded reads kube-state-metrics, not this.
             - job_name: nova
               metrics_path: /metrics
@@ -169,6 +169,23 @@ spec:
               relabel_configs:
                 - source_labels: [__meta_kubernetes_pod_label_app]
                   regex: nova-api
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "8080"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+            # The RADIUS pods of both hubs: expiry Disconnect results, the RadSec gap and the sweeper's own loop, which run
+            # only there. A job of its own because this /metrics takes no token, so nova-api's is not sent to it.
+            - job_name: nova-radius
+              metrics_path: /metrics
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [nova]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app]
+                  regex: nova-radius(-2)?
                   action: keep
                 - source_labels: [__meta_kubernetes_pod_container_port_number]
                   regex: "8080"

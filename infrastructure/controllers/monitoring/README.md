@@ -21,7 +21,7 @@ directory.
 ```
 meridian boxes ── node_exporter (loopback) ── Alloy remote_write ──► https://vmetrics.fleet/api/v1/write (Traefik :443 hostPort on WG hub)
 MikroTik boxes ── RouterOS API :8728 ◄── mktxp (in-cluster) ──► /metrics :49090 ──► VM scrape
-nova           ── /metrics :8080 (svc :80) ◄── VM scrape (job "nova")
+nova           ── /metrics :8080 per pod ◄── VM scrape (jobs "nova" for nova-api, "nova-radius" for the RADIUS pods)
 cluster/k8s    ── cadvisor/kubelet/kube-state/traefik/garage/cnpg/blackbox ── VM embedded scrape
 alerting path  ── alertmanager :9093 + vmalert :8880 ── VM scrape
 VictoriaMetrics (:8428) ──► vmalert ──► Alertmanager;  Grafana reads VM
@@ -42,7 +42,8 @@ VictoriaMetrics (:8428) ──► vmalert ──► Alertmanager;  Grafana reads
 
 ## Contract: nova side
 
-- `/metrics` on `nova-api.nova.svc:80`, scraped in-cluster (job `nova`).
+- `/metrics` on each nova-api pod (`:8080`, bearer token, job `nova`) and on each
+  nova-radius pod of both hubs (`:8080`, no token, job `nova-radius`), scraped in-cluster.
 - `GET /api/v1/metrics/mikrotik-targets` (bearer token) emits a ready
   `mktxp.conf`: one `[<box>]` section per MikroTik box with `hostname = <wg_ip>`,
   `enabled = True`, and `${MKTXP_RO_USER}` / `${MKTXP_RO_PASSWORD}` credentials.

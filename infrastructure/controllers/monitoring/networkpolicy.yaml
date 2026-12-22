@@ -116,7 +116,7 @@ spec:
         - { protocol: TCP, port: 6443 }
 ---
 # VictoriaMetrics scrapes every namespace (victoria-metrics.yaml scrape_configs), so the pod-network rule names the
-# scrape ports rather than the namespaces: garage 3903, ARC listeners, Flux and nova-api 8080, helpdesk-agent 9090,
+# scrape ports rather than the namespaces: garage 3903, ARC listeners, Flux and nova 8080, helpdesk-agent 9090,
 # dnsdist 9102, CoreDNS 9153, the CloudNativePG exporters 9187, cert-manager 9402 and li-collector 9464. A new
 # scrape job on another port needs its port here. The node addresses carry the hostNetwork targets: the kubelet and
 # cAdvisor (10250), node-exporter (9100), Traefik's metrics (9101), kube-router (20245) and wg-hub-agent (9586 on

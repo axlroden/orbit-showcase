@@ -1659,6 +1659,20 @@ data:
             for: 10m
             labels: { severity: warning }
             annotations: { summary: "nova cannot poll wifi source {{ $labels.source }} ({{ $labels.kind }}) of {{ $labels.hotel }} from at least one replica for 10m - the controller is down, or a node is off its allowlist; see the source's last error in the console" }
+          # A guest whose time is cut short stays online until the gateway accepts a Disconnect. Both hubs' RADIUS pods and
+          # every nova-api send them, so sum across pods. Not on result="nak": on ruckus and RadSec a nak also means the
+          # guest had already left. A few errors an hour are lost packets.
+          - alert: GuestDisconnectsFailing
+            expr: sum(increase(nova_coa_disconnect_total{result="error"}[1h])) > 4
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "{{ $value | humanize }} Disconnects in the last hour got no answer or were refused - guests whose time ended may still be online; the disconnect warnings of nova-radius and nova-api name the gateway: check its tunnel, RADIUS secret and CoA port" }
+          - alert: RadSecDisconnectsNotSent
+            # Stays 0 until RadSec is armed (the unpublished radsec-dark).
+            expr: sum(increase(nova_radsec_connection_gap_total[1h])) > 0
+            for: 5m
+            labels: { severity: warning }
+            annotations: { summary: "Disconnects for a RadSec controller were not sent because no nova-radius pod holds its connection - guests whose time ended stay online there; the nova-radius logs name the gateway" }
       # Flux, the deploy mechanism for the whole cluster. Until 2026-08-24
       # nothing watched it: the apps Kustomization sat Ready=False for hours,
       # eight commits behind, and a human was the only alarm. These key on
