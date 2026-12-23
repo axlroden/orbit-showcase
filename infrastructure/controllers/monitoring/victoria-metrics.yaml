@@ -37,10 +37,13 @@ spec:
         limits:
           # 768Mi was OOMKilled 2026-11-03T17:54Z with a normal working set of 744-762Mi. Monitoring OOMs
           # page as MonitoringContainerOOMKilled (vmalert.yaml).
-          memory: 1536Mi
+          # 1536Mi was OOMKilled 2026-12-23T14:04Z by the import of the old history (two workers, no rate limit).
+          memory: 3Gi
       # VM reads promscrape.config once at startup: without this, scrape changes are silently ignored until a restart.
       extraArgs:
         promscrape.configCheckInterval: 30s
+        # The interrupted import wrote some samples twice. This drops exact repeats (same series, same timestamp) and nothing else.
+        dedup.minScrapeInterval: 1ms
       # nova's /metrics needs NOVA_METRICS_TOKEN (it publishes the fleet tunnel map). Reuses
       # mktxp-secret/nova-token, the same value, rather than a third copy.
       extraVolumes:
