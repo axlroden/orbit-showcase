@@ -1,5 +1,5 @@
-# S3 API endpoint. Path-style + vhost-style both resolve to the s3-api port;
-# clients use https://s3.example.com with region "garage".
+# S3 API endpoint, path-style only: <bucket>.s3.example.com has no DNS record,
+# route or certificate. Clients use https://s3.example.com with region "garage".
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

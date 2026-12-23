@@ -5,6 +5,9 @@ metadata:
   namespace: attic
   annotations:
     # Prune would delete attic's DB/metadata (local-path reclaimPolicy:Delete).
+    # The DB holds the key that signs the cache, which every gateway trusts, and this
+    # volume has no backup. The copy: the unpublished disaster-recovery.md, "The Nix
+    # cache's signing key".
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   accessModes: [ReadWriteOnce]

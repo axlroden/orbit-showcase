@@ -5,8 +5,8 @@
 #
 # Verification reads the signature from ghcr.io, which is private: Kyverno
 # needs a pull credential in its own namespace (see policies/README.md,
-# "Signature verification credential"). Until that Secret exists the policy
-# reports errors, not failures, and stays in Audit either way.
+# "Signature verification credential"). An error in its report, as opposed to a
+# failure, means it could not check: look at that credential and the registry.
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
 metadata:
@@ -53,6 +53,8 @@ spec:
         ctlog:
           url: https://rekor.sigstore.dev
   validations:
+    # All three lists: Kyverno fails a pod on any matching image left unchecked,
+    # so a list missing here rejects its images even when they are signed.
     - expression: >-
-        images.containers.map(image, verifyImageSignatures(image, [attestors.orbit])).all(e, e > 0)
+        (images.containers + images.initContainers + images.ephemeralContainers).map(image, verifyImageSignatures(image, [attestors.orbit])).all(e, e > 0)
       message: The image has no valid signature from orbit's signing workflow.

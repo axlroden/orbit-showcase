@@ -5,7 +5,7 @@ metadata:
   namespace: attic
   annotations:
     # atticd reads its config file and token env once at start, so a changed
-    # ConfigMap only applies on restart (cheap: single stateless cache server).
+    # ConfigMap only applies on restart (cheap: single cache server).
     reloader.stakater.com/auto: "true"
 spec:
   replicas: 1

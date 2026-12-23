@@ -76,12 +76,11 @@ spec:
     ingressClass:
       enabled: true
       isDefaultClass: true
-    # Guaranteed CPU (request==limit) so a bursty CI runner neighbour cannot
-    # starve ingress; memory limit sits above the measured ~273Mi peak.
+    # The CPU request keeps a bursty neighbour from starving ingress. No CPU limit:
+    # it only throttles. The memory limit sits above the measured ~273Mi peak.
     resources:
       requests:
         cpu: 200m
         memory: 256Mi
       limits:
-        cpu: 200m
         memory: 512Mi

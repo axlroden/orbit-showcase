@@ -1,6 +1,7 @@
 # meridian binary-cache builder: builds each configured toplevel closure on a
 # persistent /nix store and pushes it to attic; appliances only substitute from
-# https://attic.example.com/meridian. Idempotent: unchanged master is a no-op.
+# https://attic.example.com/meridian. An unchanged master builds nothing; the run
+# only pushes again what attic has expired or lost.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -47,9 +48,9 @@ spec:
                   # image's paths, so they dangle and ssh fails with "No user
                   # exists for uid 0" (nix 2.35.4, #448/#484). Copy any missing
                   # paths on every run; -n never overwrites the persistent store.
-                  # The copies are not registered in the Nix DB, so the end-of-run
-                  # GC deletes them and this step restores them each run (~470 MiB
-                  # of churn per hour). Register or gcroot them to stop that.
+                  # The copies are not registered in the Nix DB, so the GC after a
+                  # new meridian revision deletes them and this step restores them
+                  # on the next run (~470 MiB).
                   cp -an /nix/store/. /seed/store/
               volumeMounts:
                 - { name: nix-store, mountPath: /seed }
@@ -94,27 +95,44 @@ spec:
                   # builder that trusts whatever answers on port 22 would swap
                   # one silent path to production for another.
                   export GIT_SSH_COMMAND="ssh -i /ssh/identity -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
-                  FLAKE="git+ssh://git@github.com/example-org/meridian?ref=$REF"
+                  REPO="ssh://git@github.com/example-org/meridian"
+                  REV=$(git ls-remote --exit-code "$REPO" "refs/heads/$REF")
+                  REV=${REV%%[[:space:]]*}
+                  FLAKE="git+$REPO?ref=$REF&rev=$REV"
                   # attic-client from a PINNED nixpkgs, not the registry's
                   # floating `nixpkgs`: it receives ATTIC_TOKEN, which can push
                   # to the cache every meridian appliance substitutes from, so
                   # whatever nixpkgs-unstable resolved to that hour would hold
                   # the fleet's supply chain. Bump the rev deliberately
                   # (nixos-unstable head, `git ls-remote` it).
-                  ATTIC="github:NixOS/nixpkgs/0bb2eedc20e4739f29e8045034f2828ad7054f8f#attic-client"
+                  ATTIC_REV=0bb2eedc20e4739f29e8045034f2828ad7054f8f
+                  # One GC root per output, in a directory per revision. Without
+                  # them the GC empties the store and every run starts cold.
+                  ROOTS=/nix/var/nix/gcroots/meridian-cache
+                  mkdir -p "$ROOTS/$REV" "$ROOTS/$ATTIC_REV"
+                  build() { # <out-link> <installable>, skipped while the root holds
+                    [ -e "$1" ] || nix build --no-write-lock-file --out-link "$1" "$2"
+                  }
+                  build "$ROOTS/$ATTIC_REV/attic" "github:NixOS/nixpkgs/$ATTIC_REV#attic-client"
+                  attic="$ROOTS/$ATTIC_REV/attic/bin/attic"
                   echo "== attic login =="
-                  nix run "$ATTIC" -- login acme "$ATTIC_ENDPOINT" "$ATTIC_TOKEN"
-                  echo "== building meridian@$REF =="
+                  "$attic" login acme "$ATTIC_ENDPOINT" "$ATTIC_TOKEN"
+                  echo "== building meridian@$REF ($REV) =="
                   for a in $ATTRS; do
                     echo "--- $a ---"
-                    OUT=$(nix build --no-write-lock-file --no-link --print-out-paths "$FLAKE#$a")
+                    build "$ROOTS/$REV/$a" "$FLAKE#$a"
+                    OUT=$(readlink -f "$ROOTS/$REV/$a")
                     echo "pushing $OUT to attic:$ATTIC_CACHE"
-                    nix run "$ATTIC" -- push "$ATTIC_CACHE" "$OUT"
+                    "$attic" push "$ATTIC_CACHE" "$OUT"
                   done
-                  # Bound the persistent build store (attic holds the cache, so
-                  # local GC only affects rebuild incrementality).
-                  echo "== gc builder store (>7d) =="
-                  nix-collect-garbage --delete-older-than 7d >/dev/null 2>&1 || true
+                  # Bound the store: with everything pushed, drop the roots of
+                  # older revisions and collect what only they held.
+                  OLD=$(find "$ROOTS" -mindepth 1 -maxdepth 1 ! -name "$REV" ! -name "$ATTIC_REV")
+                  if [ -n "$OLD" ]; then
+                    echo "== gc builder store =="
+                    rm -rf $OLD
+                    nix-collect-garbage >/dev/null 2>&1 || true
+                  fi
                   echo "== done =="
           volumes:
             - name: nix-store
