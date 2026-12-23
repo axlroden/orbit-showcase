@@ -128,7 +128,7 @@ spec:
       # still evicts it (it is not a DaemonSet pod); its replacement starts again on the cordoned node
       # instead of staying Pending. Without it the kernel kept wg0 and wg1 only until the reboot after the
       # drain, and the uncordon that brings them back needed the API through this very hub. The followers
-      # (nova-radius, dnsdist ...) do not tolerate a cordon and still wait for the uncordon.
+      # (nova-radius ...) do not tolerate a cordon and still wait for the uncordon; dnsdist tolerates it.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
