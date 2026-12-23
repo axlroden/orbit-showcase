@@ -108,9 +108,28 @@ spec:
                         ready: [status, conditions, "[type=Ready]", status]
                         ready_reason: [status, conditions, "[type=Ready]", reason]
                         suspended: [spec, suspend]
-            # The chart sources every HelmRelease pulls, and image automation: a
+            # The chart sources, OCI and classic, and image automation: a
             # failing scan, policy or push stops nova/beacon/comet updates
-            # reaching master while every Kustomization stays Ready.
+            # reaching master while every Kustomization stays Ready. No
+            # HelmChart: its failure already shows on its HelmRelease.
+            - groupVersionKind:
+                group: source.toolkit.fluxcd.io
+                version: v1
+                kind: HelmRepository
+              metricNamePrefix: gotk
+              labelsFromPath:
+                name: [metadata, name]
+                exported_namespace: [metadata, namespace]
+              metrics:
+                - name: resource_info
+                  help: "Flux HelmRepository readiness (the chart index)."
+                  each:
+                    type: Info
+                    info:
+                      labelsFromPath:
+                        ready: [status, conditions, "[type=Ready]", status]
+                        ready_reason: [status, conditions, "[type=Ready]", reason]
+                        suspended: [spec, suspend]
             - groupVersionKind:
                 group: source.toolkit.fluxcd.io
                 version: v1

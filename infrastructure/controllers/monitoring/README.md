@@ -9,11 +9,11 @@ directory.
 
 | Piece | File | Notes |
 |---|---|---|
-| VictoriaMetrics single | `victoria-metrics.yaml` | 12mo retention, 40Gi local-path PVC, embedded scraper (no vmagent) |
+| VictoriaMetrics single | `victoria-metrics.yaml` | 12mo retention, 40Gi local-path PVC on `node-3` (the node without a WireGuard hub), embedded scraper (no vmagent) |
 | Remote-write ingest | `vm-remote-write.yaml` | ClusterIP + Traefik Ingress `vmetrics.fleet` routing only `/api/v1/write` to VM `:8428`, behind the `gateway-allow` middleware (WG gateway subnets only: 10.15.0.0/24 hub 1, 10.15.1.0/24 hub 2). Not a NodePort: NodePorts are unreachable over wg0 (same pattern as `loki-tunnel.yaml`) |
-| mktxp | `mktxp.yaml`, `mktxp-secret.sops.yaml` | RouterOS exporter scraped on `:49090`; targets refreshed from nova by the `mktxp-refresh` CronJob (15m); read-only RouterOS creds plus a nova token in the secret |
-| vmalert | `vmalert.yaml` | rule groups `platform`, `boxes`, `alerting` -> Alertmanager |
-| Alertmanager | `alertmanager.yaml` | Slack receiver, `heartbeat` receiver (Better Stack), `email-oob` receiver (Mailgun relay) |
+| mktxp | `mktxp.yaml`, `mktxp-secret.sops.yaml` | RouterOS exporter scraped on `:49090`; targets refreshed from nova by the `mktxp-refresh` CronJob (15m); read-only RouterOS creds plus a nova token in the secret; at 0 replicas until the first MikroTik gateway exists |
+| vmalert | `vmalert.yaml` | rule groups `platform`, `flux`, `boxes`, `alerting` -> Alertmanager |
+| Alertmanager | `alertmanager.yaml` | Slack receiver, `heartbeat` receiver (Better Stack), `email-oob` receiver (Mailgun relay); no volume, so it can run on any node |
 | Grafana | `grafana.yaml`, `grafana-proxy.yaml`, `grafana-networkpolicy.yaml` | VM + Loki datasources; `grafana.example.com` is public behind `grafana-proxy` (oauth2-proxy, ZITADEL project Acme Infra, role check ON); in-cluster, only grafana-proxy and VM reach Grafana |
 
 ## Data flow
@@ -22,7 +22,7 @@ directory.
 meridian boxes ── node_exporter (loopback) ── Alloy remote_write ──► https://vmetrics.fleet/api/v1/write (Traefik :443 hostPort on WG hub)
 MikroTik boxes ── RouterOS API :8728 ◄── mktxp (in-cluster) ──► /metrics :49090 ──► VM scrape
 nova           ── /metrics :8080 per pod ◄── VM scrape (jobs "nova" for nova-api, "nova-radius" for the RADIUS pods)
-cluster/k8s    ── cadvisor/kubelet/kube-state/traefik/garage/cnpg/blackbox ── VM embedded scrape
+cluster/k8s    ── cadvisor/kubelet/kube-state/traefik/promtail/garage/cnpg/blackbox ── VM embedded scrape
 alerting path  ── alertmanager :9093 + vmalert :8880 ── VM scrape
 VictoriaMetrics (:8428) ──► vmalert ──► Alertmanager;  Grafana reads VM
 ```
@@ -35,24 +35,34 @@ VictoriaMetrics (:8428) ──► vmalert ──► Alertmanager;  Grafana reads
   hub (`10.15.0.1`) in the box's `/etc/hosts`; TLS is Traefik's default cert and
   Alloy skips verification (the payload is inside the tunnel).
 - Every series carries the external label `nas_identifier = <box>` (from
-  `MERIDIAN_NAS_ID` in `/etc/meridian/secret.env`, else hostname). The `boxes`
-  alerts and Grafana dashboards group by it. Alloy's WAL buffers in `/var/lib/alloy`.
-- `meridian_wan_active{nas_identifier,wan="primary|backup"}` for `WANFailoverActive`
-  is not yet implemented box-side.
+  `MERIDIAN_NAS_ID` in `/etc/meridian/secret.env`, else the agent's configured
+  NAS id, never the hostname). The `boxes` alerts and Grafana dashboards group by
+  it. Alloy's WAL buffers in `/var/lib/alloy`.
+- The agent's own `/metrics` (job `meridian`) goes the same way. Its
+  `meridian_wan_active{nas_identifier,wan="primary|backup"}` feeds `WANFailoverActive`.
 
 ## Contract: nova side
 
 - `/metrics` on each nova-api pod (`:8080`, bearer token, job `nova`) and on each
   nova-radius pod of both hubs (`:8080`, no token, job `nova-radius`), scraped in-cluster.
 - `GET /api/v1/metrics/mikrotik-targets` (bearer token) emits a ready
-  `mktxp.conf`: one `[<box>]` section per MikroTik box with `hostname = <wg_ip>`,
-  `enabled = True`, and `${MKTXP_RO_USER}` / `${MKTXP_RO_PASSWORD}` credentials.
-  Until it exists the CronJob is a no-op and mktxp runs with the empty starter config.
+  `mktxp.conf`: one `[<box>]` section per MikroTik box with `hostname = <wg_ip>`
+  and `enabled = True`, no credentials and no port. mktxp's `seed-config`
+  initContainer adds both: a `[default]` section with the read-only login from
+  `mktxp-secret`, and `port = 8728` in every box section. While nova lists no box
+  the CronJob changes nothing.
 
 ## External monitoring (Better Stack, one account, not reconciled by Flux)
 
-Everything above runs on one node, so two external legs cover its death. This
-section is the source of truth for what the account must contain.
+Every component above has one replica, so two external legs cover the stack's own
+death. This section is the source of truth for what the account must contain.
+
+What survives a lost node: vmalert and Alertmanager are rescheduled after about
+six minutes. VictoriaMetrics stays with its volume on `node-3`, so losing
+the hub node (`node-2`) leaves metrics and alerts working, and losing
+`node-3` stops both and only the heartbeat reports it. Loki and Grafana sit on the hub
+node's disk, and Loki's chunks in Garage there: logs and dashboards are gone
+until that node is back.
 
 1. **Dead man's switch.** vmalert's `Watchdog` always fires; Alertmanager routes
    it to the `heartbeat` webhook receiver, which pings the Better Stack
@@ -78,19 +88,11 @@ section is the source of truth for what the account must contain.
    `api.example.com` has no monitor; a status monitor on `/public/v1/hotel`
    would have to accept 401.
 
-## Alert rules for boxes (`boxes` group in `vmalert.yaml`)
+## Alert rules for boxes
 
-| Alert | Fires when |
-|---|---|
-| `MeridianBoxDown` | no node_exporter samples from a box for >10m (remote-write has no `up`) |
-| `MikrotikBoxDown` | `mktxp_up < 1` or absent for >10m |
-| `BoxDiskFull` | filesystem >85% used for 15m |
-| `BoxInodesFull` | filesystem >85% of its inodes used for 15m |
-| `BoxMemoryHigh` | memory >90% used for 10m |
-| `WANFailoverActive` | box on backup WAN for 2m |
-| `MeridianWANDown` | an uplink has not answered its health check for 10m |
-| `MeridianWANProbeDown` | the health check itself cannot run for 10m |
-| `MeridianGatewayNeverContacted` | enabled in nova for 7 days and never heard from |
+The `boxes` group in `vmalert.yaml` is the list; each rule's comment says what it
+covers. A MikroTik box that stops answering is `MikrotikGatewayContactLost`, from
+nova's poll, and does not need mktxp.
 
 `NovaAPIDeploymentDegraded` lives in `platform`, not `boxes`: the group name is
 carried onto the alert as `alertgroup`. Cert expiry is `CertExpiringSoon`

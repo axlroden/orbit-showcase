@@ -55,6 +55,9 @@ spec:
       # 336h, not 168h: the RADIUS off-tunnel gate observes a 7-day window, which
       # at 168h is the same length as retention and so can never be read whole
       # (expired data looks like a clean fleet). Does not recover already-expired data.
+      # One tenant: cluster pods, gateways and syslog senders share every limit here. max_global_streams_per_user
+      # is Loki's default, 5000; LokiDiscardingLogs (vmalert.yaml) fires when a limit is hit. Before raising one,
+      # read sum(loki_ingester_memory_streams): each stream costs memory in the 768Mi below.
       limits_config:
         retention_period: 336h
         ingestion_rate_mb: 4

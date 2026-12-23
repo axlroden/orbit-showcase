@@ -14,7 +14,7 @@ data:
       routes:
         # Dead man's switch: the always-firing Watchdog rule (vmalert.yaml)
         # pings the Better Stack heartbeat every ~5m. Missed pings = the
-        # node/alerting stack is dead, and Better Stack pages from OUTSIDE
+        # alerting stack is dead, and Better Stack pages from OUTSIDE
         # the cluster.
         # Tight intervals are the point (legacy cluster pattern).
         - receiver: heartbeat
@@ -166,19 +166,6 @@ data:
             text: >-
               {{ range .Alerts }}*{{ .Labels.alertname }}* {{ .Annotations.summary }}{{ "\n" }}{{ .Annotations.description }}{{ "\n" }}{{ end }}
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: alertmanager
-  namespace: monitoring
-  annotations:
-    # Prune would delete the volume with the claim (local-path reclaimPolicy: Delete).
-    kustomize.toolkit.fluxcd.io/prune: disabled
-spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: local-path
-  resources: { requests: { storage: 1Gi } }
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -194,6 +181,9 @@ spec:
     metadata: { labels: { app: alertmanager } }
     spec:
       securityContext: { runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534, seccompProfile: { type: RuntimeDefault } }
+      # Movable: may run on the actions-runner nodes. See the unpublished zero-downtime-upgrade-plan.md section 9.
+      tolerations:
+        - { key: actions-runner, operator: Equal, value: "true", effect: NoSchedule }
       containers:
         - name: alertmanager
           image: prom/alertmanager:v0.35.1
@@ -218,7 +208,9 @@ spec:
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
       volumes:
         - { name: config, configMap: { name: alertmanager-config } }
-        - { name: data, persistentVolumeClaim: { claimName: alertmanager } }
+        # Not a volume claim: local-path would tie the alert router to one node. A move to another node loses the
+        # silences and the record of what was already sent.
+        - { name: data, emptyDir: {} }
         - { name: slack, secret: { secretName: alertmanager-slack } }
         - { name: heartbeat, secret: { secretName: alertmanager-heartbeat } }
         - { name: smtp, secret: { secretName: alertmanager-smtp } }

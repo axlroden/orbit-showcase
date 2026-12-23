@@ -13,36 +13,27 @@ data:
       - name: log-pipeline
         interval: 1m
         rules:
-          - alert: LokiReceivingNoLogs
-            # THE LOG PATH'S OWN DEAD-MAN SWITCH, and the one alert that cannot
-            # be written on the metrics side: vmalert can see that Loki is UP,
-            # scraping fine and answering /ready, while nothing has been written
-            # to it for hours. A healthy process with an empty pipeline behind
-            # it is the failure that looks most like everything being well.
+          - alert: ClusterLogsMissing
+            # A LIVE Loki that gets nothing from the cluster's own pods. vmalert sees Loki up and answering while
+            # nothing is written to it, so this one lives here; it also proves ingestion, query, rule evaluation
+            # and delivery to Alertmanager end to end.
             #
-            # It is also the honest first rule for this ruler, because it proves
-            # the whole path end to end - ingestion, query, rule evaluation and
-            # delivery to Alertmanager - without asserting a policy about whose
-            # errors matter. Those rules should be written by whoever owns the
-            # subsystem, not by whoever wired the ruler.
+            # {namespace=~".+"}, not {job=~".+"}: only promtail sets `namespace`. Gateways (job meridian) and
+            # gateway-syslog (mikrotik, unifi) push to Loki themselves, and one live box would keep a rule over
+            # every job quiet while nova's, RADIUS's and the portal's logs are all missing.
             #
-            # KNOWN AND DELIBERATE BLIND SPOT: if Loki itself is down the ruler
-            # is down with it, so this cannot fire. It covers a LIVE Loki with a
-            # dead pipeline. Loki being down is the metrics side's job, and
-            # stating the division here is the point - a self-monitoring rule
-            # that does not say what it cannot see invites the reader to assume
-            # it covers both.
+            # What it cannot see: one node of several (PromtailNotShipping in vmalert.yaml), a silent gateway
+            # (the meridian-fleet-stuck check), and Loki itself down, because the ruler is down with it
+            # (ScrapeTargetDown).
             #
-            # 30m, because a quiet minute is normal and a quiet half hour is not:
-            # measured 2026-08-24, every job in the cluster writes well inside
-            # that window.
+            # 30m: every job in the cluster writes well inside that window (measured 2026-08-24).
             expr: |
-              (sum(count_over_time({job=~".+"}[30m])) or vector(0)) == 0
+              (sum(count_over_time({namespace=~".+"}[30m])) or vector(0)) == 0
             for: 10m
             labels:
               severity: critical
             annotations:
-              summary: "Loki has ingested NO log lines cluster-wide for 30 minutes - the log pipeline is dead while Loki itself is answering, so nothing that only logs is being observed"
+              summary: "Loki has received no log line from any cluster pod for 30 minutes while it answers - promtail or the path to Loki is dead, and every alert and check that reads those logs is blind"
 
           - alert: DnsfilterSourceSkipped
             # Both listbuilder containers build: the init container at pod start, the sidecar after.

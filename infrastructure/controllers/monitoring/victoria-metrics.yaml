@@ -11,6 +11,14 @@ spec:
     name: victoria-metrics-single
   values:
     server:
+      # On the one node that carries no WireGuard hub, so losing a hub node does not take the metrics needed to
+      # see it. The local-path volume ties the pod to its node anyway. A Deployment because a StatefulSet's claim
+      # cannot be moved: its old claim, server-volume-vm-victoria-metrics-single-server-0, stays on node-2.
+      mode: deployment
+      nodeSelector:
+        kubernetes.io/hostname: node-3
+      tolerations:
+        - { key: actions-runner, operator: Equal, value: "true", effect: NoSchedule }
       # 12 months: box monitoring replaces Zabbix, whose value was long-horizon capacity/WAN trends.
       retentionPeriod: "12" # months
       persistentVolume:
@@ -18,9 +26,13 @@ spec:
         storageClass: local-path
         # ~12mo at 30s scrape; local-path PVCs are not expandable, so grow this early.
         size: 40Gi
+        # Helm owns this claim, and local-path deletes the data with it: keep it through a rollback or uninstall.
+        annotations:
+          helm.sh/resource-policy: keep
       resources:
         requests:
-          cpu: 50m
+          # The node also runs CI builds: at 10m kube-state-metrics was starved there (kube-state-metrics.yaml).
+          cpu: 250m
           memory: 256Mi
         limits:
           # 768Mi was OOMKilled 2026-11-03T17:54Z with a normal working set of 744-762Mi. Monitoring OOMs
@@ -106,9 +118,17 @@ spec:
             - job_name: kube-state-metrics
               static_configs:
                 - targets: ["kube-state-metrics.monitoring.svc:8080"]
+            # traefik is a hostNetwork DaemonSet, metrics on :9101 of every node: role: node, as node-exporter.
             - job_name: traefik
-              static_configs:
-                - targets: ["traefik-metrics.traefik.svc:9101"]
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+                - source_labels: [__address__]
+                  regex: '([^:]+)(?::\d+)?'
+                  replacement: '$1:9101'
+                  target_label: __address__
             # cert-manager: certificate readiness + expiry (CertNotReady and expiry alerts).
             - job_name: cert-manager
               static_configs:
@@ -141,6 +161,26 @@ spec:
             - job_name: loki
               static_configs:
                 - targets: ["loki.monitoring.svc:3100"]
+            # promtail, one target per node (PromtailNotShipping, PromtailDroppingLogs). Only the two series the
+            # rules read: the others carry one series per log file.
+            - job_name: promtail
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: [monitoring]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+                  regex: promtail
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_container_port_number]
+                  regex: "3101"
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_node_name]
+                  target_label: node
+              metric_relabel_configs:
+                - source_labels: [__name__]
+                  regex: promtail_(sent|dropped)_entries_total
+                  action: keep
             - job_name: grafana
               static_configs:
                 - targets: ["grafana.monitoring.svc:80"]

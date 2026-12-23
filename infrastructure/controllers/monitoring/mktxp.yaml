@@ -10,7 +10,7 @@ metadata:
   name: mktxp-config
   namespace: monitoring
 data:
-  # Read-only creds come from the mktxp-secret env, never from this file.
+  # The read-only creds are written by the seed-config initContainer from mktxp-secret, never here.
   _mktxp.conf: |
     [MKTXP]
     listen = '0.0.0.0:49090'
@@ -29,8 +29,8 @@ data:
 # The router list, owned by the refresh CronJob, not by Flux: Flux creates it
 # once with the empty starter (ssa: IfNotPresent) and never resets it, and the
 # job patches its data with nova's answer. Reloader restarts mktxp on a change,
-# because mktxp has no hot-reload. Not a Secret: router credentials come from
-# mktxp-secret env, this holds only host entries.
+# because mktxp has no hot-reload. Not a Secret: this holds only host entries,
+# the router credentials come from mktxp-secret (seed-config below).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -68,15 +68,34 @@ spec:
         fsGroup: 65534
         seccompProfile:
           type: RuntimeDefault
-      # mktxp reads both files from one writable dir; the initContainer copies the
-      # static settings and the current router list into it at every start.
+      # mktxp reads both files from one writable dir; the initContainer writes the
+      # static settings, the router credentials and the current router list into it
+      # at every start. This mktxp has no environment lookup: a router section takes
+      # its credentials from [default], and one without `port` is dialled on port
+      # "None". nova's sections carry neither.
       initContainers:
         - name: seed-config
           image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           resources:
             requests: { cpu: 5m, memory: 8Mi }
             limits: { memory: 32Mi }
-          command: ["sh", "-c", "cp /seed/_mktxp.conf /targets/mktxp.conf /mktxp/ && ls -l /mktxp"]
+          command:
+            - sh
+            - -ec
+            - |
+              cp /seed/_mktxp.conf /mktxp/
+              # Triple quotes: a password may hold a quote, a comma or a #.
+              printf "[default]\n    username = '''%s'''\n    password = '''%s'''\n\n" \
+                "$MKTXP_RO_USER" "$MKTXP_RO_PASSWORD" > /mktxp/mktxp.conf
+              awk '{ print } /^\[/ { print "    port = 8728" }' /targets/mktxp.conf >> /mktxp/mktxp.conf
+              ls -l /mktxp
+          env:
+            - name: MKTXP_RO_USER
+              valueFrom:
+                secretKeyRef: { name: mktxp-secret, key: ro-user }
+            - name: MKTXP_RO_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mktxp-secret, key: ro-password }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -94,13 +113,6 @@ spec:
           args: ["export"]
           ports:
             - { name: metrics, containerPort: 49090 }
-          env:
-            - name: MKTXP_RO_USER
-              valueFrom:
-                secretKeyRef: { name: mktxp-secret, key: ro-user }
-            - name: MKTXP_RO_PASSWORD
-              valueFrom:
-                secretKeyRef: { name: mktxp-secret, key: ro-password }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

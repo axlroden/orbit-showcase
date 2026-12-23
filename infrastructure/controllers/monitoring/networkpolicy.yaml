@@ -1,9 +1,9 @@
 # Default-deny ingress for monitoring. The allow-list is what conntrack on all three nodes showed reaching these pods
 # (2026-12-15), checked against the manifests:
 #   - inside the namespace, on the listening ports only: VictoriaMetrics scrapes kube-state-metrics (8080),
-#     blackbox-exporter (9115), ci-watch (9465), vmalert (8880), Alertmanager (9093), Loki (3100) and mktxp (49090,
-#     scaled to 0 until the first MikroTik gateway exists); vmalert queries and writes VictoriaMetrics (8428) and
-#     notifies Alertmanager; promtail, gateway-syslog, Grafana and the check CronJobs reach Loki.
+#     blackbox-exporter (9115), ci-watch (9465), vmalert (8880), Alertmanager (9093), Loki (3100), promtail (3101)
+#     and mktxp (49090, scaled to 0 until the first MikroTik gateway exists); vmalert queries and writes
+#     VictoriaMetrics (8428) and notifies Alertmanager; promtail, gateway-syslog, Grafana and the check CronJobs reach Loki.
 #     Port-scoped on purpose: a port-less rule here would also open Grafana, whose own policy
 #     (grafana-networkpolicy.yaml) admits only grafana-proxy and VictoriaMetrics.
 #   - hostNetwork Traefik, so the node addresses: vmetrics.fleet remote-write to VictoriaMetrics (8428), loki.fleet
@@ -40,6 +40,8 @@ spec:
           port: 9093
         - protocol: TCP
           port: 3100
+        - protocol: TCP
+          port: 3101
         - protocol: TCP
           port: 8080
         - protocol: TCP

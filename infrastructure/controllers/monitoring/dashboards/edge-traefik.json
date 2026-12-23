@@ -160,7 +160,7 @@
       "type": "prometheus",
       "uid": "vm"
      },
-     "expr": "(traefik_tls_certs_not_after - time()) / 86400",
+     "expr": "(min by (cn) (max by (cn, node) (traefik_tls_certs_not_after)) - time()) / 86400",
      "legendFormat": "{{cn}}"
     }
    ],
