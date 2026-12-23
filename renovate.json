@@ -66,7 +66,7 @@
       ]
     },
     {
-      "description": "Our own app images are rolled by Flux image automation (build-N tags), not Renovate",
+      "description": "Our own images are not Renovate's to move. Flux image automation rolls the app images (build-N tags); the images orbit's *-image.yml workflows build are pinned by hand after a rebuild, and the daily image-pins workflow fails while a pin is behind",
       "matchDatasources": [
         "docker"
       ],

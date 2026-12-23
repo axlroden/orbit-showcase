@@ -66,6 +66,11 @@ Still possible and still locked against CI (`use_lockfile`; CI waits up to ten
 minutes for the lock). Same rules: plan to a file, run the guard, apply the
 saved plan. Export the credentials as in `backend.tf` / `providers.tf`.
 
+A run killed mid-plan or mid-apply leaves the lock behind, and it does not
+expire: every later run fails after ten minutes with `Error acquiring the state
+lock` and the lock's ID. Check that no terraform run is still going, then
+`terraform force-unlock <ID>`. Pull request plans take no lock.
+
 ## Applying a change that touches `lb.tf` or `dns.tf` (the ordering guard)
 
 `terraform validate` is not evidence this is safe: it checks syntax and types,

@@ -18,8 +18,8 @@ metadata:
     policies.kyverno.io/description: >-
       An image built from this repository must have a Sigstore keyless
       signature whose certificate identity is the reusable signing workflow on
-      the master branch, issued to GitHub Actions. A pull request, another
-      workflow or another repository cannot produce it.
+      the master branch, issued to GitHub Actions. That workflow refuses a
+      pull request, another branch and another repository.
 spec:
   validationActions: [Audit]
   evaluation:

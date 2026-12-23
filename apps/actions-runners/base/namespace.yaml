@@ -116,9 +116,9 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# beacon's pool; `restricted`. Takes no job yet: `verify` needs apt-get/root for the
-# chromium install, and `image` needs a builder (see beacon-release.yaml). Do not relax the
-# label to fit them in; that exposes per-PR untrusted code to a root-capable namespace.
+# beacon's pool; `restricted`. `verify` runs here because its runner image has chromium baked
+# in; `image` needs a builder and runs in actions-runners-beacon-image. Do not relax the
+# label to fit it in; that exposes per-PR untrusted code to a root-capable namespace.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -128,8 +128,8 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# almanac's pool: `verify` only (python checkers), `restricted`. `image` needs a docker
-# daemon, so it stays off this pool (it would die on a missing docker.sock).
+# almanac's pool, `restricted`. `publish` builds an image, so it runs in
+# actions-runners-almanac-image.
 apiVersion: v1
 kind: Namespace
 metadata:

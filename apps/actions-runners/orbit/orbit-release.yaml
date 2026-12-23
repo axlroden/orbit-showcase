@@ -87,10 +87,10 @@ spec:
           # on this org's CI throughput.
           #
           # `app.kubernetes.io/part-of: actions-runners` is carried by EVERY
-          # scale set's runner pods, and nodeAffinity above admits exactly two
-          # nodes. So a REQUIRED anti-affinity on that label at hostname
-          # topology is not "spread this pool's runners out" - it is a hard cap
-          # of TWO runner pods, no matter what any maxRunners says.
+          # scale set's runner pods. So a REQUIRED anti-affinity on that label
+          # at hostname topology is not "spread this pool's runners out" - it
+          # is a hard cap of ONE runner pod per node that nodeAffinity admits
+          # (three here), no matter what any maxRunners says.
           #
           # CORRECTION to #112's commit message, which called that cap
           # "estate-wide ... for nova, nova-image, orbit and orbit-image
@@ -258,16 +258,9 @@ spec:
             # because there was nothing to fix". Only a median that stays high
             # at a 3-cpu ceiling is a hardware argument (option 1), and
             # that is a board decision, not a unilateral raise.
-            # Request lowered 2026-09-27 (shape, orbit#280): in
-            # containerMode kubernetes the job pod is created with the
-            # runner's nodeName, so the kubelet admits it against the
-            # requests already on THAT node and rejects it outright
-            # (OutOfcpu, phase Failed, the job red) instead of queueing.
-            # With every pool's runner reserving its solo peak, a night of
-            # parallel merges reached 7330m of 7950m reserved on one node
-            # while actual usage sat at 5-22%. The request is the sustained
-            # draw the node must fund; the peak is still funded by the
-            # unchanged limit. Half the measured peak is the reservation.
+            # Request lowered from 1600m to half the measured peak 2026-09-27
+            # (shape, orbit#280): README.md, "Placement and cpu
+            # requests".
             resources:
               requests: { cpu: 800m, memory: 900Mi }
               limits: { cpu: 3, memory: 2Gi, ephemeral-storage: 4Gi }

@@ -5,19 +5,19 @@ metadata:
     namespace: flux-system
 type: kubernetes.io/dockerconfigjson
 stringData:
-    .dockerconfigjson: ENC[AES256_GCM,data:27g=,iv:/ea753s7N41tQ2a6kZCWG/WYaNBGnwqzkSIdgCUj/mM=,tag:zy6oTjdyiUKnY8SOxm3u2A==,type:str]
+    .dockerconfigjson: ENC[AES256_GCM,data:rDo=,iv:3OsTaGSFijTH44/pQnDHQxUilUiugcvAwB2jGHSLrIk=,tag:efJBGqRtzJqZ4iMRYxLwnQ==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBNTEcreHdUaFJiNGFCYjIy
-            UTlXRWdSTTNmRGZ0NXRsYVcrekxKcFp2UURvCndVV3E0bmUxTWx2QlNMMzQ3d2hP
-            TGNFNkpxU3NaUk1JK3N6ZXI0V2dmWk0KLS0tIHBSRkVqeVZyNHMvNktwOUFJREhI
-            NFFORXVDNlk0YUFYZ3VSYytpSHNSWkUK70It7bJl9h7rxkT9mXMlpEBZx3Aq4UCT
-            QYdoKZl0OS8m8pL4+yDcePtNaIujcGnVNiXf2FOhtnXyRvTnsJkglA==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBpNEZHWjc0V0ZRQ2NwckFq
+            Y01pL2V3ZEs3ZUhpa2hRSlBXSGlVM3QrNFc0ClRvYkIwYnJIYzM0cDUvcDYwQ0Ju
+            K2NFMWxyVWtjS0hvaTQ5NHEvN080OUEKLS0tIG80YzIzMCtFb1dwWnRYM2RBNHNQ
+            MTU1c3Iwc1dCQUE2bDh6K05iTkdBRGcKCC9Oh3OmmHHE0ZdWe6lJhaAJFsGpbdOn
+            kk1U+UjtRouVliZeLGaIWYhJnuVcD00FKbWKlHini/AretFjI7wZxw==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-23T13:45:34Z"
-    mac: ENC[AES256_GCM,data:CHJKgr1gdQu2wRARjS6O0BAV20gqro/zR0/Eptcyl5qMgkUJDv8uN5vq/bB/QVY0y66fXqO+VxWkxepJtf5dPrTW9uI45s/JMoFySBWNBUgC4x/BhhITIrnxTt6VIsQTuD5ZpTk+xNAMGs4nYtU0Kmu2bGlVLJWTwBSWDQe/vsw=,iv:h1ODMV1VCoJh9yI5QNeE31VIQo6qT9cg1SPejlbTKzU=,tag:NfGmpHQkZ+R5+g8uTSuqhg==,type:str]
+    lastmodified: "2026-12-23T13:46:45Z"
+    mac: ENC[AES256_GCM,data:bgOPkHilbedrHsA9avQihBDY/X2Zllq1TpbmpkhqJX60Ys/fUeJjqs95Yjd6z/Z6Npb3jKNkRprJXvXRMwTEt2dhxJ9PVWre6ENy5LnKznA9WO7zCFEDDsPb+U0SgV7B4iqeIBf2tQYq4Pmj4aFxWuN+QLpiEZniel6K0XFmh6w=,iv:vGsfN9v3S2zXoBHDi1cR3SwhnTsxdkl6tp2ybU48PU0=,tag:BRLPqI2dJhFkH0TUfr+tmQ==,type:str]
     version: 3.13.3

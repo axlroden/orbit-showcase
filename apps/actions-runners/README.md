@@ -24,8 +24,27 @@ isolated on purpose so a broken file in one cannot take down another.
   without them it dies with `setgroups (1: Operation not permitted)`). Only
   `orbit-image/` carries them. Add the pair to another Kaniko pool when its
   build needs it. Both are in the default capability set, so `baseline` holds.
-- `almanac` splits on event, not workflow: its `runs-on` is
-  `${{ github.event_name == 'pull_request' && 'almanac-repo-runners' || 'ubuntu-latest' }}`.
+
+## Placement and cpu requests
+
+- Runners run on `node-3` and `node-4`. `nova`, `nova-gate` and
+  `orbit` may overflow onto `node-2` when those two are full; no other
+  pool may.
+- `nova` and the `*-image` pools use kubernetes mode: the job runs in a second
+  pod next to the runner pod, on the same node. The scheduler places it
+  (`ACTIONS_RUNNER_USE_KUBE_SCHEDULER`), so on a full node it waits Pending, up
+  to `ACTIONS_RUNNER_PREPARE_JOB_TIMEOUT_SECONDS`, and then the job fails.
+- Every other pool runs the job's steps in the runner pod itself. On full nodes
+  that pod waits Pending and the job stays queued on GitHub.
+- `requests.cpu` of a runner is about half its measured peak in most pools. All
+  pools reserve on the same few nodes: with every runner reserving its full
+  peak, one night reached 7330m of 7950m reserved on a node whose real use was
+  5-22%. The limit still allows the peak.
+- `actions-runner` cannot update itself here, and GitHub stops giving jobs to a
+  version that is too old. `base/runner-version-watch.yaml` checks the age of
+  nova's and orbit's pins; the daily `image-pins` workflow checks that all pools
+  and both runner Dockerfiles name that same version, and that the `beacon` and
+  `meridian-nix` pins are not behind their Dockerfiles.
 
 ## Sizing a pool from metrics: four traps
 

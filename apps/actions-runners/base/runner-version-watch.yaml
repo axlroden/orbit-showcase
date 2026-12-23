@@ -2,7 +2,8 @@
 # versions server-side on its own schedule. Separate from node-ips-drift-check on purpose (external
 # source, needs no Kubernetes API access, independent failure domain).
 # The threshold is age, not "is it latest", which would alert constantly; it is a proxy for the
-# broker refusing the version.
+# broker refusing the version. It reads nova's and orbit's pins; the unpublished image_pins.py checks daily that
+# every other pool and runner image is on the same version.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
