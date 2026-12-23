@@ -1,6 +1,4 @@
-# CoreDNS is installed by Talos, not Flux; this only adds the budget (both
-# replicas once sat on a node being drained and nova lost DB name resolution).
-# Owning the Deployment itself is orbit#391.
+# Both replicas once sat on a node being drained and nova lost DB name resolution.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

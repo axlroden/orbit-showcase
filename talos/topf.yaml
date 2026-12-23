@@ -28,8 +28,9 @@ kubernetesVersion: v1.36.3
 
 clusterName: acme
 # The health-checked Cloudflare load balancer over the three node IPs
-# (terraform/lb.tf), not a node address: joining kubelets and external
-# kubectl reach a surviving node when one is down.
+# (terraform/lb.tf), not a node address: a joining node reaches a surviving one
+# when one is down. The node firewalls drop it from outside, so people use
+# https://10.16.0.1:6443 over the staff VPN (or https://10.16.1.1:6443, hub 2).
 clusterEndpoint: https://k8s.example.com:6443
 
 # Image Factory schematic computed locally from the file (no API call unless

@@ -2,9 +2,10 @@
 # lb.example.com (the unpublished ha-plan.md item 1, "Ingress HA DNS") - the
 # health-checked Cloudflare Load Balancer in lb.tf, which serves only nodes
 # currently passing its check, instead of pinning every app to one node's fixed
-# IPv4. Non-HTTP(S) records (RADIUS/WireGuard endpoints, the Mailgun sending
-# subdomain below) still resolve straight to var.ingress_ipv4 - they do not go
-# through Traefik, so the LB does not apply to them.
+# IPv4. The WireGuard endpoints (hub, hub2) are created with var.ingress_ipv4 and
+# then follow their hub, and the Mailgun records below point at Mailgun: neither
+# goes through Traefik, so the LB does not apply to them. RADIUS has no record:
+# gateways send it to the hub's tunnel address.
 #
 # Be precise about what the health check is, because lb.tf reuses the
 # orbit-controlplane pool to stay inside Cloudflare's 5-origin allowance: it is

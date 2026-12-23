@@ -7,7 +7,11 @@
 #
 # In-cluster traffic does not depend on this: kubelets go through KubePrism
 # (localhost proxy to all apiservers) and talosctl fans out over its endpoint
-# list. This LB serves external kubectl/talosctl and the node-join flow.
+# list. This LB serves the nodes: joining ones, and any use of the Talos
+# clusterEndpoint. It is not a way in for people. The node firewalls admit 6443
+# and 50000 only from the nodes, KubeSpan and the staff tunnels (6443 also from
+# pods), so kubectl goes over the staff VPN to https://10.16.0.1:6443, or
+# https://10.16.1.1:6443 on hub 2 ("Cluster access" in docs/wiki/08).
 #
 # Billing: Load Balancing subscription `load_balancing_basic_plus` (enabled
 # 2026-08-13 via API on the account). Terraform does NOT own it - the pool

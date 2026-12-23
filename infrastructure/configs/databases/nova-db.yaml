@@ -45,8 +45,9 @@ spec:
   postgresql:
     parameters:
       # CNPG's 5min default forces a 16MiB WAL segment switch even when idle (4.5GiB/day).
-      # 1h cuts that 12x; busy databases still switch on max_wal_size. Cost reduction
-      # only: it does not fix the B2 account transaction cap.
+      # 1h cuts that 12x. A busy database ships sooner, whenever a 16MiB segment is full.
+      # The price: if all three instances are lost, up to the last hour of writes never
+      # reached B2 (the unpublished disaster-recovery.md, "What a lost site costs").
       archive_timeout: 1h
   bootstrap:
     initdb:

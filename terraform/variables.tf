@@ -4,10 +4,11 @@ variable "zone" {
   default     = "example.com"
 }
 
-# WAN IPv4 of the primary netcup node (Traefik ingress). netcup 100004; the IP
-# persists across reinstall. DNS records activate when this is non-empty.
+# WAN IPv4 of the primary netcup node. netcup 100004; the IP persists across
+# reinstall. The hub records are not gated on it on purpose: emptying it must
+# never destroy the names every gateway dials.
 variable "ingress_ipv4" {
-  description = "WAN IPv4 of the WireGuard hub node; the non-HTTP records (hub, RADIUS) point here. Empty disables every record gated on it."
+  description = "WAN IPv4 of the WireGuard hub node: the address hub and hub2 are created with (the cluster moves them afterwards). Empty removes the app CNAMEs, never the hub records."
   type        = string
   default     = "203.0.113.14"
 
@@ -18,8 +19,8 @@ variable "ingress_ipv4" {
 }
 
 # WAN IPv4s of all Talos control-plane nodes (netcup 100004/100002/100003).
-# Origins of the k8s.example.com load balancer, so clients and joining
-# kubelets reach a surviving node when one is down.
+# Origins of both load balancers, so guests' browsers and joining nodes reach a
+# surviving node when one is down.
 variable "controlplane_ipv4s" {
   description = "WAN IPv4s of every Talos control-plane node; the origins of both load balancers and the dormant A-record underlay. Must stay equal to talos/topf.yaml nodes[].ip."
   type        = list(string)
