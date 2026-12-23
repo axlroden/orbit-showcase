@@ -5,10 +5,8 @@ terraform {
   # state would go back to being unlocked.
   required_version = ">= 1.10, < 2.0"
   required_providers {
-    # v5 since ticket. cloudflare_record became cloudflare_dns_record (moved.tf
-    # carries every record across with no destroy), and the load balancer, pool
-    # and email-routing schemas changed shape. Minor-pinned: v5 is a generated
-    # provider and minors have changed schemas.
+    # v5 since ticket. Minor-pinned: v5 is a generated provider and minors have
+    # changed schemas.
     cloudflare = {
       source  = "cloudflare/cloudflare"
       version = "~> 5.29.0"

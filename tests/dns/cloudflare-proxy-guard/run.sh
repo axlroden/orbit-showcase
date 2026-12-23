@@ -29,9 +29,8 @@ rec_fanout() { # rec_fanout <name> <type> <for_each> <proxied>
 }
 # The eight real origin records, in the MIXED shape production actually has
 # (the unpublished ha-plan.md item 1): app / hotspot_login / garage_web_wildcard CNAME at
-# the health-checked LB, while the captive-portal records stay direct A records
-# at var.ingress_ipv4 because a mikrotik walled garden allows the portal by
-# address (terraform/dns.tf local.walled_garden_hosts), and the ticket
+# the health-checked LB, while the captive-portal wildcards keep the direct A
+# shape at var.ingress_ipv4 here that they had until ticket, and the ticket
 # lb/k8s underlay fans a plain A out over var.controlplane_ipv4s. All three
 # shapes have to be recognised as origin-pointing here, or the "not reading the
 # file" and stale-exempt guards would not behave as they do in production.
@@ -46,7 +45,6 @@ base_tf() {
   rec app CNAME cloudflare_load_balancer.http_app.name false
   rec hotspot_login CNAME cloudflare_load_balancer.http_app.name false
   rec garage_web_wildcard CNAME cloudflare_load_balancer.http_app.name false
-  rec portal_app A var.ingress_ipv4 false
   rec portal_wildcard A var.ingress_ipv4 false
   rec demo_portal_wildcard A var.ingress_ipv4 false
   rec_fanout lb_underlay A 'toset(var.controlplane_ipv4s)' false

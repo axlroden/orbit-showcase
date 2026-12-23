@@ -24,14 +24,16 @@ create_cluster() {
         say "creating kind cluster $DEMO_NAME"
         kind create cluster --name "$DEMO_NAME" --config scripts/demo/kind-config.yaml --wait 180s \
           --kubeconfig "$KUBECONFIG"
+        guard_local
+        # kind ships its own local-path provisioner; Flux installs the one
+        # production uses (clusters/local/storage), and two provisioners for one
+        # StorageClass provisioner name would race for every claim. Only on a new
+        # cluster: later this namespace holds the one Flux installed.
+        K delete namespace local-path-storage --ignore-not-found --wait=false
+        K delete storageclass standard --ignore-not-found
       fi
       kind export kubeconfig --name "$DEMO_NAME" --kubeconfig "$KUBECONFIG" >/dev/null
       guard_local
-      # kind ships its own local-path provisioner; Flux installs the one
-      # production uses (clusters/local/storage), and two provisioners for one
-      # StorageClass provisioner name would race for every claim.
-      K delete namespace local-path-storage --ignore-not-found --wait=false
-      K delete storageclass standard --ignore-not-found
       ;;
     talos)
       contexts="$(talosctl --talosconfig "$TALOSCONFIG" config contexts 2>/dev/null || true)"

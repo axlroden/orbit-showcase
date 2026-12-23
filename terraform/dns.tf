@@ -21,7 +21,7 @@
 # apply on this file is not a no-op rollback; see ha-plan.md item 1.
 #
 # THE PORTAL RECORDS WERE HELD BACK AS A RECORDS UNTIL ticket, NOT ANY MORE:
-# see local.walled_garden_hosts for the mechanism and what unblocked them.
+# see "WALLED GARDEN" above cloudflare_dns_record.app for the mechanism.
 #
 # THE ORDERING LESSON THAT COST TWO ROLLBACKS, kept because it is what makes
 # this file safe to change again: DNS-level HA in front of app-level single-node
@@ -183,49 +183,20 @@ locals {
   }
 }
 
-locals {
-  # Keys of local.records that must KEEP resolving to the single
-  # var.ingress_ipv4 rather than CNAMEing at the load balancer, plus their
-  # wildcards (cloudflare_dns_record.portal_wildcard, demo_portal_wildcard).
-  #
-  # THE MECHANISM, read out of nova rather than assumed: a mikrotik hotspot's
-  # walled garden has two tables, and only one of them is hostname-based.
-  # nova/internal/api/gwseed.go seeds `WalledGarden.Hosts` with the portal
-  # hostnames (dst-host - HTTP only) and `WalledGarden.IPs` with exactly one
-  # entry, `portalIngressIP()`, hardcoded to "203.0.113.14" with no override
-  # set anywhere in this repo. nova/internal/routeros/applier_hotspot.go writes
-  # that single address into /ip/hotspot/walled-garden/ip as the dst-address
-  # allow. An unauthenticated guest opening HTTPS to the portal therefore
-  # matches on ADDRESS, not on name - so the moment DNS hands that guest
-  # 203.0.113.15 or 203.0.113.17 the connection is not in the walled garden
-  # and the splash page never loads. Spreading these names over three addresses
-  # is exactly the CDN/round-robin case both codebases warn about.
-  #
-  # Meridian boxes do NOT have this problem and are not the reason for this
-  # list: meridian/modules/portal-whitelist.nix re-resolves the portal host,
-  # loads EVERY returned A record into the nft `wl` set, and pins guest dnsmasq
-  # from the same resolution - so set and pin cannot disagree whatever the LB
-  # answers. The live fleet is 3 meridian gateways plus one enabled mikrotik
-  # (chr-lab-01, a lab CHR); the retired ruckus/unifi rows do not serve guests.
-  # So the exposure today is one lab box - but the seed shape is what every
-  # future mikrotik hotspot gets, and a portal that silently fails pre-auth is
-  # not something to discover from a hotel.
-  #
-  # ticket unblocked this: gwseed.go's WalledGarden.IPs now carries all three
-  # controlplane addresses (203.0.113.14, 203.0.113.15, 203.0.113.17 -
-  # note the third is in .53, not .52), applier_hotspot.go
-  # already iterated the list with no length assumption, and chr-lab-01 (the
-  # one enabled mikrotik in the fleet) was re-provisioned and confirmed on-box
-  # via /ip/hotspot/walled-garden/ip/print - all three now match=accept. So an
-  # unauthenticated guest's HTTPS connection reaches the walled garden whichever
-  # of the three the LB hands out, and these four names can CNAME like the rest.
-  walled_garden_hosts = []
-}
+# WALLED GARDEN: WHY EVERY NODE ADDRESS THE LB CAN ANSWER MUST BE IN NOVA'S LIST.
+# A mikrotik hotspot's walled garden has two tables: hostnames (HTTP only) and
+# addresses. A guest who opens HTTPS to the portal before login is matched on the
+# ADDRESS, so a portal name that resolves to an address missing from the box's list
+# never loads the splash page. nova's list (NOVA_PORTAL_INGRESS_IPS, default in
+# internal/config) carries all three control-plane addresses since ticket, which
+# is what lets the portal names CNAME at the LB like the rest. A new node address
+# goes into that list, and onto the boxes, before it goes into the LB. Meridian
+# boxes re-resolve the portal name themselves and do not have this problem.
 
 # HTTP(S) app hostnames -> lb.example.com. See the file header for the ttl and
 # for what the LB's health check actually watches.
 resource "cloudflare_dns_record" "app" {
-  for_each = var.ingress_ipv4 == "" ? {} : { for k, v in local.records : k => v if !contains(local.walled_garden_hosts, k) }
+  for_each = var.ingress_ipv4 == "" ? {} : local.records
 
   zone_id = data.cloudflare_zone.this.id
   name    = each.value
@@ -235,29 +206,6 @@ resource "cloudflare_dns_record" "app" {
   ttl     = 60
   comment = lookup(local.record_comments, each.key, null)
 }
-
-# The captive-portal hosts held back from the LB - see local.walled_garden_hosts
-# for why, and note this is a SEPARATE reason from the proxied=false exemption
-# these names also carry in tests/dns/cloudflare-proxy-guard/EXEMPT. Split into their
-# own resource rather than branched inside the one above so that the record type
-# is readable in the plan, and so the guard keeps recognising both shapes.
-resource "cloudflare_dns_record" "portal_app" {
-  for_each = var.ingress_ipv4 == "" ? {} : { for k, v in local.records : k => v if contains(local.walled_garden_hosts, k) }
-
-  zone_id = data.cloudflare_zone.this.id
-  name    = each.value
-  type    = "A"
-  content = var.ingress_ipv4
-  proxied = false
-  ttl     = 300
-  comment = lookup(local.record_comments, each.key, null)
-}
-
-# The portal/demo_portal state-only move (portal_app -> app, ticket) has
-# applied and settled - state now holds them under cloudflare_dns_record.app
-# directly, so the moved{} pair that recorded that rename is dropped per the
-# original ticket plan (item 4). Re-add one only if walled_garden_hosts
-# takes a name back in the future and the state needs to move again.
 
 # k8s.example.com (Talos/Kubernetes API endpoint) is a health-checked
 # Cloudflare Load Balancer, not plain A records - see lb.tf. It does, as of
@@ -400,7 +348,7 @@ resource "cloudflare_dns_record" "hub2" {
 # an address terraform rewrites.
 #
 # THIS ONE DOES GO TO THE LB even though it is a captive-portal name, and the
-# distinction from local.walled_garden_hosts is the mechanism: a mikrotik
+# distinction from the portal names (WALLED GARDEN above) is the mechanism: a mikrotik
 # hotspot profile carries `dns-name = login.example.com`
 # (nova/internal/api/gwseed.go hotspotLoginHost), so the ROUTER answers this
 # name for its own guests and they never resolve it publicly. What the public
@@ -424,8 +372,8 @@ resource "cloudflare_dns_record" "hotspot_login" {
 # Wildcard for the demo portal's per-hotel subdomains - the demo-side twin of
 # portal_wildcard below. Adopted 2026-08-19 with the demo records above.
 #
-# CNAMEs at the LB as of see local.walled_garden_hosts for why this
-# was held back and what unblocked it.
+# CNAMEs at the LB as of see WALLED GARDEN above for why this was
+# held back.
 resource "cloudflare_dns_record" "demo_portal_wildcard" {
   count = var.ingress_ipv4 == "" ? 0 : 1
 
@@ -455,8 +403,7 @@ resource "cloudflare_dns_record" "demo_portal_wildcard" {
 #
 # CNAMEs at the LB as of ticket - this was the one the walled garden hit
 # hardest: nova seeded `<slug>.portal.example.com` into the hotspot's hostname
-# table but allowed the address only once. See local.walled_garden_hosts for
-# what unblocked it.
+# table but allowed the address only once. See WALLED GARDEN above.
 resource "cloudflare_dns_record" "portal_wildcard" {
   count = var.ingress_ipv4 == "" ? 0 : 1
 

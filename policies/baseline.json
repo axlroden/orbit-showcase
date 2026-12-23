@@ -1,7 +1,7 @@
 {
-  "kube-linter": 263,
+  "kube-linter": 260,
   "kube-linter-by-check": {
-    "dangling-service": 2,
+    "dangling-service": 1,
     "drop-net-raw-capability": 9,
     "env-var-secret": 4,
     "host-network": 10,
@@ -11,7 +11,7 @@
     "liveness-port": 4,
     "no-anti-affinity": 8,
     "no-read-only-root-fs": 69,
-    "pdb-unhealthy-pod-eviction-policy": 8,
+    "pdb-unhealthy-pod-eviction-policy": 6,
     "privilege-escalation-container": 2,
     "privileged-container": 2,
     "readiness-port": 3,
@@ -25,7 +25,7 @@
     "disallow-latest-tag": 8,
     "disallow-privilege-escalation": 25,
     "drop-all-capabilities": 24,
-    "require-image-digest": 91,
+    "require-image-digest": 89,
     "require-non-root": 24,
     "require-pod-security-labels": 0,
     "require-readiness-probe": 36,

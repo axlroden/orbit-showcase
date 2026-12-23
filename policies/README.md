@@ -18,9 +18,9 @@ change per policy, taken only when its report has been empty for a day
 | `pod-security/disallow-privilege-escalation.yaml` | `allowPrivilegeEscalation: false` | 25 |
 | `pod-security/require-seccomp-runtime-default.yaml` | seccomp `RuntimeDefault` (or `Localhost`) | 23 |
 | `pod-security/require-readonly-root-filesystem.yaml` | `readOnlyRootFilesystem: true` | 52 |
-| `workload-hygiene/require-resources.yaml` | CPU and memory requests, memory limit | 20 |
-| `workload-hygiene/require-readiness-probe.yaml` | a `readinessProbe` on every container of a Deployment, StatefulSet or DaemonSet | 37 |
-| `supply-chain/require-image-digest.yaml` | image is `name@sha256:...` | 92 |
+| `workload-hygiene/require-resources.yaml` | CPU and memory requests, memory limit | 19 |
+| `workload-hygiene/require-readiness-probe.yaml` | a `readinessProbe` on every container of a Deployment, StatefulSet or DaemonSet | 36 |
+| `supply-chain/require-image-digest.yaml` | image is `name@sha256:...` | 89 |
 | `supply-chain/disallow-latest-tag.yaml` | no `:latest`, no untagged image | 8 |
 | `supply-chain/verify-orbit-image-signatures.yaml` | this repository's images carry a cosign signature from the repository's signing workflow on master | not measurable offline |
 | `host-access/restrict-host-network.yaml` | no `hostNetwork` outside the allowlist | 0 (waived: 4 namespaces) |

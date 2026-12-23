@@ -12,8 +12,7 @@
 # EVERY REASON HERE IS ABOUT PROXYING, and that is the only question this file
 # answers. Whether a record points at the load balancer or at a single node is a
 # different decision with a different mechanism, and it lives in
-# terraform/dns.tf (local.walled_garden_hosts) - currently empty, but
-# the mechanism can hold a future name back again without touching this file.
+# terraform/dns.tf ("WALLED GARDEN").
 
 hotspot_login :: WALLED GARDEN. A captive portal only works if the gateway lets an UNAUTHENTICATED client reach the portal host before it has any access, so this host must be in the gateway's pre-auth allowlist. Proxy it and the allowlist has to cover ALL of Cloudflare's IP space for unauthenticated guests, which opens the walled garden to every site hosted on Cloudflare. That is a security REGRESSION, not a trade-off - it must stay direct. Permanent.
 
@@ -21,9 +20,7 @@ portal_wildcard :: WALLED GARDEN, same mechanism as hotspot_login: unauthenticat
 
 demo_portal_wildcard :: WALLED GARDEN, same mechanism: unauthenticated demo-portal clients must reach *.demo-portal directly. Permanent.
 
-portal_app :: WALLED GARDEN, same mechanism as hotspot_login - portal.example.com and demo-portal.example.com must be reachable directly by an unauthenticated guest, and proxying them would mean allowlisting all of Cloudflare's space pre-auth. Permanent. (Separately, and for a DIFFERENT reason, this resource is what local.walled_garden_hosts in terraform/dns.tf populates when a name has to be held back from the load balancer - empty as of ticket, so it currently selects nothing, but the resource stays declared for the next name that needs it.)
-
-app :: PROVISIONAL, not permanent. It SHOULD be proxied=true for Cloudflare WAF/DDoS on its own traffic - and doing so would NOT hide the origin (the walled-garden records above leak this same var.ingress_ipv4 regardless), so it is a protection gain, not IP hiding. Not flipped here because turning on the proxy changes how production traffic flows and that is an owner action, not a QA edit. Remove this line when it is flipped.
+app :: PROVISIONAL, not permanent, EXCEPT its portal and demo-portal names: those are WALLED GARDEN like hotspot_login and must stay direct for good. The other names SHOULD be proxied=true for Cloudflare WAF/DDoS on their own traffic - and doing so would NOT hide the origin (the walled-garden records above leak this same var.ingress_ipv4 regardless), so it is a protection gain, not IP hiding. Not flipped here because turning on the proxy changes how production traffic flows and that is an owner action, not a QA edit. Remove this line when it is flipped.
 
 lb_underlay :: WALLED GARDEN, INHERITED FROM EVERY NAME THAT CNAMEs HERE - and that is a stronger reason than the individual entries above, not a weaker one. lb.example.com is the CNAME target of login, portal, demo-portal, *.portal and *.demo-portal, so whatever this name finally resolves to IS what an unauthenticated captive-portal client dials. Proxying the underlay would put Cloudflare's whole IP space behind those five names the moment the underlay took over - the exact regression hotspot_login's entry describes, arriving on the one day the load balancer is not answering and nobody is looking. Separately: the load balancer this underlays is itself DNS-only (a cloudflare_load_balancer cannot set proxied together with ttl - lb.tf), so a proxied underlay would not be dormant at all, it would change how traffic flows the instant it activated. Permanent.
 

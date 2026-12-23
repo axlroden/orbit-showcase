@@ -174,14 +174,6 @@ spec:
                   budget=$((api_budget + SAFETY_WINDOW_SECONDS + PROBE_INTERVAL_SECONDS + probe_cycle + POD_START_HEADROOM_SECONDS))
                   [ "$ACTIVE_DEADLINE_SECONDS" -ge "$budget" ] || fail "ACTIVE_DEADLINE_SECONDS=$ACTIVE_DEADLINE_SECONDS is below this run's worst-case wall budget of ${budget}s (${SAFETY_WINDOW_SECONDS}s window + ${PROBE_INTERVAL_SECONDS}s interval + ${probe_cycle}s of probe timeouts across ${nports} port(s) + ${api_budget}s of API round trips + ${POD_START_HEADROOM_SECONDS}s pod-start headroom). The pod would be killed mid-window and THE ROLLBACK WOULD NEVER RUN - this job's only action, silently removed while every run still went green"
 
-                  # Assign, then test. `curl | jq` reports jq's exit code, so a
-                  # curl that died still reaches the -n test as an empty string
-                  # and the message below has to be true of both.
-                  tok_raw=$(printf 'data = "grant_type=refresh_token"\ndata = "client_id=scp"\ndata = "refresh_token=%s"\n' "$NETCUP_REFRESH_TOKEN" \
-                    | curl -sS --config - --max-time "$API_TIMEOUT_SECONDS" -X POST "$SCP_REALM/token") || tok_raw=""
-                  TOKEN=$(printf '%s' "$tok_raw" | jq -r '.access_token // empty' 2>/dev/null) || TOKEN=""
-                  [ -n "$TOKEN" ] || fail "could not exchange the netcup refresh token for an access token - the token endpoint returned no access_token. This job cannot verify or protect anything without one; if the endpoint is up, the refresh token needs rotating"
-
                   # RETRIES THE TRANSPORT, NOT THE VERDICT. Only a non-zero
                   # curl exit is retried - a dropped or timed-out request,
                   # which is the flake this absorbs. An HTTP error document
@@ -202,10 +194,14 @@ spec:
                   # `000200` for a rollback that worked - reported as
                   # ROLLBACK-FAILED - or a half-body plus a full one that is
                   # not JSON, so no rollback was sent at all.
-                  api() {
+                  #
+                  # request <curl args>: the curl config, which carries the
+                  # credential, comes on stdin and is kept for every attempt.
+                  request() {
+                    _cfg=$(cat)
                     _try=1
                     while :; do
-                      _out=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" \
+                      _out=$(printf '%s\n' "$_cfg" \
                         | curl -sS --config - --max-time "$API_TIMEOUT_SECONDS" "$@") \
                         && { printf '%s' "$_out"; return 0; }
                       _rc=$?
@@ -214,6 +210,15 @@ spec:
                       _try=$((_try + 1))
                     done
                   }
+
+                  # Assign, then test. `request | jq` reports jq's exit code, so a
+                  # request that died still reaches the -n test as an empty string
+                  # and the message below has to be true of both.
+                  tok_raw=$(printf 'data = "grant_type=refresh_token"\ndata = "client_id=scp"\ndata = "refresh_token=%s"\n' "$NETCUP_REFRESH_TOKEN" \
+                    | request -X POST "$SCP_REALM/token") || tok_raw=""
+                  TOKEN=$(printf '%s' "$tok_raw" | jq -r '.access_token // empty' 2>/dev/null) || TOKEN=""
+                  [ -n "$TOKEN" ] || fail "could not exchange the netcup refresh token for an access token - the token endpoint returned no access_token. This job cannot verify or protect anything without one; if the endpoint is up, the refresh token needs rotating"
+                  api() { printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | request "$@"; }
 
                   # preflight <ip> <serverId> <mac> - refuses (fail CLOSED) if
                   # the API's own record of this server disagrees with what
