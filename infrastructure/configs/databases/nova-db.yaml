@@ -107,7 +107,9 @@ spec:
   # Continuous WAL + nightly base backups go to Backblaze B2 (nova-db-backup.yaml,
   # secret offsite-backup-b2). pg-dump-offsite adds bounded logical dumps.
   backup:
-    retentionPolicy: "30d"
+    # 21 days keeps the B2 account under its free 10 GB (the unpublished disaster-recovery.md,
+    # "Lifecycle rules").
+    retentionPolicy: "21d"
     # This barman store holds a complete copy of the DB including credential columns,
     # so it was moved off Garage (readable through its S3 API from the cluster
     # network); see the unpublished backup-encryption-garage.md. Scope: this comment covers where

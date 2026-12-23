@@ -184,7 +184,7 @@ spec:
               args:
                 - |
                   # THE SAME SCRIPT IN EVERY OFF-SITE DUMP JOB, byte for byte:
-                  # the unpublished offsite-upload-copies check lists the jobs and keeps them
+                  # the unpublished offsite-upload-copies check finds the jobs and keeps them
                   # identical. They live in different namespaces, so one ConfigMap
                   # cannot serve them; an edit here is made in all of them or the
                   # suite fails.
@@ -201,9 +201,9 @@ spec:
                   # ALL offsite backups from 09-12. The scoped B2 key cannot
                   # create buckets anyway, so the check could never help.
                   export RCLONE_S3_NO_CHECK_BUCKET=true
-                  # One crypt layer, one crypt root and one pg-dumps/ directory for
-                  # every job, so the unpublished offsite-restore.sh all-dumps restores them
-                  # all with no per-job knowledge.
+                  # B2_BUCKET is "<bucket>" or "<bucket>/<prefix>". A prefix is an app's
+                  # own crypt root, which its B2 key can be limited to. Dumps are in
+                  # pg-dumps/ under every root, where offsite-restore.sh all-dumps looks.
                   export RCLONE_CONFIG_DST_TYPE=crypt
                   export RCLONE_CONFIG_DST_REMOTE="b2:$B2_BUCKET"
                   RCLONE_CONFIG_DST_PASSWORD="$(rclone obscure "$B2_CRYPT_PASSPHRASE")"

@@ -23,8 +23,9 @@ encrypting nothing.
 
 - Run Postgres with CloudNativePG, one cluster per application boundary.
 - Archive the main database with barman: a nightly base backup plus continuous
-  WAL to an off-site object store, 30-day retention, so recovery works to any
-  second in that window.
+  WAL to an off-site object store, 21-day retention, so recovery works to any
+  second in that window. (30 days until December 2026; shortened to stay inside
+  the store's free storage.)
 - Independently, take a nightly logical `pg_dump` of every database, encrypt it
   client-side with rclone `crypt`, and write it to the same kind of off-site
   store. Mirror the Terraform state and the wiki the same way.

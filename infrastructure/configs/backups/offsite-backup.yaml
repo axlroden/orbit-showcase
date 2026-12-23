@@ -11,7 +11,8 @@
 # Source creds are the per-bucket Garage keys; destination creds are in
 # offsite-backup-b2 (SOPS). Runs in the garage namespace to mount those keys.
 # `rclone sync` makes B2 match the source, so protection against deletes comes
-# from B2 bucket versioning plus a lifecycle rule (~30 days), set on the bucket.
+# from B2 bucket versioning plus a 30-day lifecycle rule, set by hand on the bucket
+# (the unpublished disaster-recovery.md, "Lifecycle rules").
 # Not object lock, which would fight the sync's pruning.
 apiVersion: batch/v1
 kind: CronJob

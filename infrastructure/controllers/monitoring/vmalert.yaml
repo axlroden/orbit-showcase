@@ -302,16 +302,35 @@ data:
               or (time() - kube_cronjob_status_last_successful_time{namespace="support",cronjob="zammad-dump-offsite"}) > 129600
               or (time() - kube_cronjob_status_last_successful_time{namespace="netbox",cronjob="netbox-dump-offsite"}) > 129600
               or (time() - kube_cronjob_status_last_successful_time{namespace="keep",cronjob="keep-dump-offsite"}) > 129600
+              or (time() - kube_cronjob_status_last_successful_time{namespace="omniroute",cronjob="omniroute-backup"}) > 129600
               or absent(kube_cronjob_status_last_successful_time{namespace="nova",cronjob="pg-dump-offsite"})
               or absent(kube_cronjob_status_last_successful_time{namespace="garage",cronjob="offsite-backup"})
               or absent(kube_cronjob_status_last_successful_time{namespace="zabbix",cronjob="zabbix-dump-offsite"})
               or absent(kube_cronjob_status_last_successful_time{namespace="support",cronjob="zammad-dump-offsite"})
               or absent(kube_cronjob_status_last_successful_time{namespace="netbox",cronjob="netbox-dump-offsite"})
               or absent(kube_cronjob_status_last_successful_time{namespace="keep",cronjob="keep-dump-offsite"})
+              or absent(kube_cronjob_status_last_successful_time{namespace="omniroute",cronjob="omniroute-backup"})
             for: 15m
             keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
             labels: { severity: critical }
             annotations: { summary: "Off-site backup {{ $labels.namespace }}/{{ $labels.cronjob }} has not SUCCEEDED in over 36h (or has no success on record)" }
+          - alert: OffsiteStorageNearCap
+            # BEFORE THE OUTAGE, unlike the rule above: at the B2 storage cap
+            # every off-site backup and WAL archive stops together.
+            # garage/offsite-cap-check measures the account daily and fails from
+            # 80% of the cap, or when it cannot measure. Freshness of its last
+            # success, so a suspended check fires too, and creation time stands
+            # in until the first run. JobFailed says the same in Slack at once.
+            expr: |
+              (time() - (
+                kube_cronjob_status_last_successful_time{namespace="garage",cronjob="offsite-cap-check"}
+                or kube_cronjob_created{namespace="garage",cronjob="offsite-cap-check"}
+              )) > 129600
+              or absent(kube_cronjob_created{namespace="garage",cronjob="offsite-cap-check"})
+            for: 15m
+            keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
+            labels: { severity: warning }
+            annotations: { summary: "B2 storage has been over 80% of its cap for a day, or could not be measured - at 100% every off-site backup stops. Read the log of garage/offsite-cap-check, then free space (the unpublished disaster-recovery.md)" }
           # PVCAlmostFull was REMOVED here, deliberately, and not replaced.
           #
           # It read (kubelet_volume_stats_available_bytes /
@@ -575,9 +594,10 @@ data:
             # EXCLUDES netbox-db for the same reason (nova ADR A1, 2026-11-02):
             # dump-only (netbox-dump-offsite), never had barman, so its series
             # is 0 or frozen once the cnpg scrape covers the netbox namespace.
-            # And keep-db (keep-dump-offsite), the same shape.
+            # And keep-db (keep-dump-offsite), the same shape, and zammad-db,
+            # whose barman copy was dropped to save space under the B2 cap.
             # OffsiteBackupOverdue supervises the dumps instead.
-            expr: time() - max by (cluster) (cnpg_collector_last_available_backup_timestamp{cluster!~"zabbix-db|netbox-db|keep-db"}) > 129600
+            expr: time() - max by (cluster) (cnpg_collector_last_available_backup_timestamp{cluster!~"zabbix-db|zammad-db|netbox-db|keep-db"}) > 129600
             for: 30m
             keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
             labels: { severity: critical }
@@ -666,8 +686,9 @@ data:
             # last_failed_time would otherwise read as "currently broken"
             # forever (the matcher is on both sides so the element-wise
             # comparison keeps its semantics). Re-adding barman to
-            # zabbix-db.yaml means removing both matchers here.
-            expr: cnpg_pg_stat_archiver_last_failed_time{cluster!="zabbix-db"} > cnpg_pg_stat_archiver_last_archived_time{cluster!="zabbix-db"}
+            # zabbix-db.yaml means removing both matchers here. zammad-db is
+            # excluded for the same reason since its barman copy was dropped.
+            expr: cnpg_pg_stat_archiver_last_failed_time{cluster!~"zabbix-db|zammad-db"} > cnpg_pg_stat_archiver_last_archived_time{cluster!~"zabbix-db|zammad-db"}
             for: 10m
             keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
             labels: { severity: critical }

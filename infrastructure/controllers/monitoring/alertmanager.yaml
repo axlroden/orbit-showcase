@@ -88,14 +88,14 @@ data:
         # resolve too). The FIRST email of an outage still goes after
         # group_wait, and Slack below keeps its own fast routing.
         - receiver: email-backup
-          matchers: [ 'alertname=~"OffsiteBackupOverdue|CNPGWALArchiveFailing|CNPGBackupStale|CNPGBackupMetricsVanished|KubeStateMetricsDown"' ]
+          matchers: [ 'alertname=~"OffsiteBackupOverdue|OffsiteStorageNearCap|CNPGWALArchiveFailing|CNPGBackupStale|CNPGBackupMetricsVanished|KubeStateMetricsDown"' ]
           continue: true
           group_by: []
           group_wait: 30s
           group_interval: 24h
           repeat_interval: 24h
         - receiver: slack
-          matchers: [ 'alertname=~"OffsiteBackupOverdue|CNPGWALArchiveFailing|CNPGBackupStale|CNPGBackupMetricsVanished|KubeStateMetricsDown"' ]
+          matchers: [ 'alertname=~"OffsiteBackupOverdue|OffsiteStorageNearCap|CNPGWALArchiveFailing|CNPGBackupStale|CNPGBackupMetricsVanished|KubeStateMetricsDown"' ]
           group_by: ["alertname"]
     # when kube-state-metrics is down, the alerts that read it are
     # noise or lies (six "backup overdue" criticals for backups that had all
@@ -104,7 +104,7 @@ data:
     # is loud on purpose: while it fires, backup and Flux supervision is blind.
     inhibit_rules:
       - source_matchers: [ 'alertname="KubeStateMetricsDown"' ]
-        target_matchers: [ 'alertname=~"OffsiteBackupOverdue|CronJobPersistentlyFailing|FluxMetricsAbsent"' ]
+        target_matchers: [ 'alertname=~"OffsiteBackupOverdue|OffsiteStorageNearCap|CronJobPersistentlyFailing|FluxMetricsAbsent"' ]
       # The warning duplicate: ScrapeTargetDown for KSM itself says the same thing.
       - source_matchers: [ 'alertname="KubeStateMetricsDown"' ]
         target_matchers: [ 'alertname="ScrapeTargetDown"', 'job="kube-state-metrics"' ]

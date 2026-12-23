@@ -93,7 +93,7 @@ flowchart TB
   sops["SOPS + age<br/>two recipients"] -.-> flux
 
   subgraph backup["Off-site (separate failure domain)"]
-    barman[("Barman base + WAL<br/>30-day PITR")]
+    barman[("Barman base + WAL<br/>21-day PITR")]
     dumps[("Encrypted pg_dump<br/>client-side crypt")]
   end
   pg --> barman

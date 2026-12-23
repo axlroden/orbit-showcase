@@ -1,0 +1,105 @@
+# How full is the Backblaze B2 account? At its storage cap B2 refuses every
+# write, so WAL archiving and every off-site dump stop on the same night (it did
+# in September and November 2026). This measures the stored bytes each morning
+# and fails above WARN_PERCENT; OffsiteStorageNearCap in vmalert alerts on it.
+# B2 does not export its cap or usage, so CAP_BYTES is typed in: keep it equal to
+# the storage cap on the B2 "Caps & Alerts" page. The daily transaction and
+# download caps cannot be measured from here; B2's own cap emails cover those.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: offsite-cap-check
+  namespace: garage
+spec:
+  schedule: "40 4 * * *" # after the last off-site dump (04:10 netbox, 04:20 keep)
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 900
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: offsite-cap-check # selected by its egress policy (controllers/garage/networkpolicy.yaml)
+        spec:
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  WARN_PERCENT=80
+                  export RCLONE_CONFIG_B2_TYPE=s3
+                  export RCLONE_CONFIG_B2_PROVIDER=Other
+                  export RCLONE_CONFIG_B2_ACCESS_KEY_ID="$B2_KEY_ID"
+                  export RCLONE_CONFIG_B2_SECRET_ACCESS_KEY="$B2_APP_KEY"
+                  export RCLONE_CONFIG_B2_ENDPOINT="$B2_ENDPOINT"
+                  total=0
+                  for bucket in $B2_BUCKETS; do
+                    # --s3-versions: the cap counts replaced and deleted versions
+                    # until the lifecycle rule removes them. A listing costs one
+                    # transaction per 1000 objects.
+                    bytes="$(rclone size --json --fast-list --s3-versions "b2:$bucket" \
+                      | sed -n 's/.*"bytes":\([0-9][0-9]*\).*/\1/p')"
+                    # Every bucket here holds backups, so empty means the check is blind.
+                    if [ "${bytes:-0}" -eq 0 ]; then
+                      echo "FATAL: could not measure bucket $bucket, or it is empty" >&2
+                      exit 1
+                    fi
+                    echo "$bucket: $bytes bytes"
+                    total=$((total + bytes))
+                  done
+                  percent=$((total * 100 / CAP_BYTES))
+                  echo "B2 holds $total of $CAP_BYTES bytes ($percent%)"
+                  if [ "$percent" -ge "$WARN_PERCENT" ]; then
+                    echo "FAILED: at $WARN_PERCENT% or more of the storage cap; at 100% every off-site backup stops" >&2
+                    exit 1
+                  fi
+              env:
+                # Every bucket in the account, by name. The unpublished offsite-cap-check check
+                # fails when a barman destinationPath names one that is missing here.
+                - name: B2_BUCKETS
+                  value: maintainer-nova-backups
+                - name: CAP_BYTES
+                  value: "10000000000" # 10 GB, the free amount; B2 counts 10^9 bytes per GB
+                - name: B2_KEY_ID
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_KEY_ID } }
+                - name: B2_APP_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_APP_KEY } }
+                - name: B2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_ENDPOINT } }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: config
+                  mountPath: /config/rclone
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: config
+              emptyDir: {}
