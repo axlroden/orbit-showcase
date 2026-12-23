@@ -375,9 +375,13 @@ data:
             # the situation gets worse teaches people that the critical does not
             # mean anything, which costs more than either rule is worth.
             #
-            # Now it ascends: warning at 21 days when renewal should already
-            # have happened, critical at 14 when the certificate Traefik is
-            # actually serving is close enough to matter.
+            # Now it ascends: warning two days after a renewal that should
+            # already have happened, critical at 10 days left when the
+            # certificate Traefik is actually serving is close enough to matter.
+            # 10 keeps that order for Let's Encrypt's 45-day certificates (the
+            # default from 2028): they renew with 15 days left, so the warning
+            # comes at 13. This metric has no issue date, so the threshold
+            # cannot follow the lifetime by itself.
             #
             # max by (cn) IS THE RULE, NOT A TIDY-UP. The bare gauge does not
             # mean "the cert Traefik serves"; it means "every cert Traefik has
@@ -411,25 +415,28 @@ data:
             # That is a rarer and much louder-to-diagnose case than a routine
             # renewal, and pinning it here would mean teaching this rule the set
             # of live CNs, which the cert-manager metrics do not key by.
-            expr: (max by (cn) (traefik_tls_certs_not_after) - time()) / 86400 < 14
+            expr: (max by (cn) (traefik_tls_certs_not_after) - time()) / 86400 < 10
             for: 1h
             labels: { severity: critical }
-            annotations: { summary: "TLS cert {{ $labels.cn }} expires in <14d" }
+            annotations: { summary: "TLS cert {{ $labels.cn }} expires in <10d" }
           # cert-manager-side coverage: catches renewal-pipeline failures for
           # EVERY managed cert, including ones Traefik never serves (the fleet
-          # hotspot cert nova pushes to mikrotik boxes). LE certs live 90 days
-          # and renew at ~30 remaining, so <21d means at least a week of
-          # failed renewal attempts.
+          # hotspot cert nova pushes to mikrotik boxes).
           - alert: ManagedCertNotReady
             expr: certmanager_certificate_ready_status{condition="False"} == 1
             for: 2h
             labels: { severity: warning }
             annotations: { summary: "cert-manager cert {{ $labels.namespace }}/{{ $labels.name }} not Ready for 2h" }
           - alert: ManagedCertRenewalStalled
-            # WARNING, as the EARLY half of the pair above. At 21 days a 90-day
-            # LE cert should have renewed a week ago, so this says the pipeline
-            # is broken while there is still three weeks of runway - a working
-            # hours problem, not a middle-of-the-night one.
+            # WARNING, as the EARLY half of the pair above: a working hours
+            # problem, not a middle-of-the-night one.
+            #
+            # Measured from the time cert-manager itself plans the renewal (2/3
+            # of the issued certificate's real life, or renewBefore), not from
+            # days left: Let's Encrypt cuts its default life from 90 days to 64
+            # on 2027-02-10 and to 45 in 2028, and a days-left threshold that is
+            # right for one of them fires on healthy certificates of the next.
+            # Two days is several failed attempts, not one.
             #
             # A GAP THAT IS CHOSEN, NOT OVERLOOKED: a cert-manager certificate
             # that Traefik never serves - the fleet hotspot cert nova pushes to
@@ -439,10 +446,10 @@ data:
             # doing and is not being smuggled in here; what is NOT acceptable is
             # leaving the inversion in place to preserve an accidental critical
             # on a population this rule was never scoped to.
-            expr: (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400 < 21
+            expr: (time() - certmanager_certificate_renewal_timestamp_seconds) / 86400 > 2
             for: 6h
             labels: { severity: warning }
-            annotations: { summary: "cert-manager cert {{ $labels.namespace }}/{{ $labels.name }} expires in <21d - renewal is stalled" }
+            annotations: { summary: "cert-manager cert {{ $labels.namespace }}/{{ $labels.name }} was due for renewal more than 2d ago - renewal is stalled" }
           - alert: NodeClockNotSynchronising
             # THE EARLY SIGNAL, and it is deliberately not the obvious metric.
             #

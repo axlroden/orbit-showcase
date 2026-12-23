@@ -94,4 +94,4 @@ section is the source of truth for what the account must contain.
 
 `NovaAPIDeploymentDegraded` lives in `platform`, not `boxes`: the group name is
 carried onto the alert as `alertgroup`. Cert expiry is `CertExpiringSoon`
-(critical, <14d, Traefik) and `ManagedCertRenewalStalled` (<21d, cert-manager).
+(critical, <10d, Traefik) and `ManagedCertRenewalStalled` (2d past the renewal time, cert-manager).
