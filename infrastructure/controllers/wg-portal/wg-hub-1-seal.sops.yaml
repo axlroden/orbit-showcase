@@ -5,19 +5,19 @@ metadata:
     namespace: wg-portal
 type: Opaque
 stringData:
-    NOVA_WG_SEAL_KEY_1: ENC[AES256_GCM,data:cEqNq///niUA+eYW/BYO5+iRtMayv1U=,iv:shjsW027pUAJftKYYdbN8D4asKj8LDlyimVO297Iv54=,tag:VSHeGcofDCydl5fv/GKE2w==,type:str]
+    NOVA_WG_SEAL_KEY_1: ENC[AES256_GCM,data:TwEnKWAbJvXe2zKc+y2foR1BfLax8CA=,iv:PVsxINlekr4lkUCne4SnQufpiNK3eQ2ThzI1iRKSXg0=,tag:dW1ZL8akb/tRsibY3IWPUQ==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB1SjBxWmhuUFl0ZnNjTDVs
-            WE5OejFXakx2S2VaWEl5WFEyY0RqU2NqY25vCld4bFBsR2NQTU8wZ3RBbEppUmRH
-            SmMzZFB6ZVQvbHlMZkF3YWxtYWRZZnMKLS0tIHd3M1d1TXhJNW5rd0pUV1dyaDhr
-            SGRKVXFOV09lL25BdUNhV3hPR1ZKU2MKUdCLE/btIaGRNrHJZdD+ntU52HHoqIXW
-            Rxdo9tXCK9I2anbU+FKAya1XaTbG/VgyuVpFrb3WaKvT199CghGpWw==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB2cEVZWlBBMDR5TWd0NE9X
+            VkdLbHl0alZqSXVWTVlKTGd3bjFxLzRkeVZzCmN2bTYvaXdKVmFOc0JqTGtGM2xU
+            cmEvb2h3VURYOVBKaEova3NDWmlSVncKLS0tIHdNU3Y3NTk3VFZwa3pnckFIZTB4
+            bEcxZGF6SlZlL2cxMThqQXZBQWlyQkEKl9HSiLF9MtnswATy5I4BdW4WRjAyTg3g
+            ADUh4qmEWE0Usg7ewyB5m1swuAfnBUxXuD53uwnDdKy9KmgpHONz1Q==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-23T23:44:34Z"
-    mac: ENC[AES256_GCM,data:FwjqI6AfL5IxDheU+2uNl/wS33fRGXkPwM5Fmc3rR9BUz61YRCFcpil4k2LA2CNBPhqn33PsSH8tvGOOvPG1i9aM6mXScRQtcWRkNdYvFdHY4gKPHrzPXvg5ygRpIICKW1BWRaDj5J4bYSBAmKqWS5gGGWl8kc71hB0AW0Tinp8=,iv:vpLULMooQ+vlo58EHpDohaNyc+NxDi+YfSxPK2Z5ngw=,tag:HeW55YXuqqQHnmIGkxVJTw==,type:str]
+    lastmodified: "2026-12-23T23:47:48Z"
+    mac: ENC[AES256_GCM,data:K2Ni/Za/yM/a6Jhsk5heX0CTNNkSdA5syyeOm1gQ5JbxIsygaem+qzXRDdbK1BZQtF8w/ilrUuaG7SBCOLg88cRJsECHWFdjMEULEWHgD8btTpXSV01I7gir6FeeJBjXumwM3miAdXd3CS/Myp+OnF/pUzXZ7lzTQPkjwJR7uTo=,iv:ZwXEVo6vEtfyMv4ZlTrhEndB7aYaUWdO27l57Sqv6/k=,tag:V6RRlOnUqgjycLwxV+3o7w==,type:str]
     version: 3.13.3

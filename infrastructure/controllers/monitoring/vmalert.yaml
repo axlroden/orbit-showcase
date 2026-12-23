@@ -1523,7 +1523,8 @@ data:
             #
             # Measured on both arms, so this is calibrated rather than assumed:
             #   1.9.7  -> dnsdist_security_status 3   (upgrade mandatory)
-            #   1.9.16 -> dnsdist_security_status 1   (OK)
+            #   1.9.16 -> dnsdist_security_status 2   (end of life, was 1 until 2026-12-23)
+            #   2.1.4  -> dnsdist_security_status 1   (OK)
             # The metric discriminates, which is what makes a rule on it worth
             # having. 0=unknown 1=OK 2=upgrade recommended 3=upgrade mandatory.
             expr: dnsdist_security_status == 3
@@ -1532,7 +1533,9 @@ data:
             annotations:
               summary: "dnsdist reports its own version as requiring a MANDATORY security upgrade - check the advisory linked from the pod log and bump the image tag"
           - alert: DnsdistSecurityStatusNotOK
-            # Covers 2 (upgrade recommended) and, deliberately, 0 (unknown).
+            # Covers 2 (upgrade recommended, or a release line that is end of
+            # life: move the image to the next line, its NAME carries the line)
+            # and, deliberately, 0 (unknown).
             #
             # ZERO IS NOT CLEAN. 0 means the secpoll lookup did not resolve, so
             # dnsdist does not know whether it is vulnerable - and a rule
