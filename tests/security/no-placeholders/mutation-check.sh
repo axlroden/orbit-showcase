@@ -24,11 +24,11 @@ cd "$REPO"
 
 MARK="REPLACE""-WITH-"      # assembled - see the header
 P="zz-plcmut"
-Y="test/$P-probe.yaml"      # a scanned extension
-S="test/$P-probe.sh"        # another scanned extension
+Y="tests/$P-probe.yaml"     # a scanned extension
+S="tests/$P-probe.sh"       # another scanned extension
 TF="terraform/$P-probe.tf"  # NOT a scanned extension - see B1
-NEAR="test/$P-near.yaml"    # a near-miss string that must not fire
-GHOST="test/$P-ghost.yaml"  # tracked in the index, absent from the worktree
+NEAR="tests/$P-near.yaml"   # a near-miss string that must not fire
+GHOST="tests/$P-ghost.yaml" # tracked in the index, absent from the worktree
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/plc-mutation.XXXXXX" 2>/dev/null)" || WORK=""
 if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
@@ -39,21 +39,16 @@ fi
 
 fails=0
 PLANTED="$Y $S $TF $NEAR $GHOST"
-cp "$GUARD" "$WORK/guard.orig"
-digest() { shasum -a 256 "$1" | awk '{print $1}'; }
-GUARD_SHA="$(digest "$GUARD")"
-
-put() { cp -p "$1" "$2.mut-tmp"; mv -f "$2.mut-tmp" "$2"; }
+. "$REPO/tests/lib/in-place.sh"
 restore() {
-  put "$WORK/guard.orig" "$GUARD"
   local p
   for p in $PLANTED; do
     git reset -q -- "$p" 2>/dev/null || true
     rm -f "$REPO/$p"
   done
-  rmdir "$REPO/terraform" 2>/dev/null || true
+  restore_protected
 }
-trap 'restore; rm -rf "$WORK"' EXIT INT TERM
+protect "$GUARD"
 
 # --- self-check: this file must not carry the marker it plants --------------
 if grep -q -- "$MARK" "$0"; then
@@ -65,9 +60,8 @@ fi
 
 # run.sh reads the INDEX (git ls-files), so planting means adding. Unlike
 # shared-path-guard, where the same construct is a defect, that is CORRECT here
-# and C4 below is the row that says so.
+# and C2 below is the row that says so.
 plant() {   # plant <repo-relative-path> ; content on stdin
-  mkdir -p "$(dirname "$REPO/$1")"
   cat > "$REPO/$1"
   git add -N "$1" 2>/dev/null || true
 }
@@ -176,7 +170,6 @@ restore
 # can be run twice at once right now, and an untracked one certainly can.
 # This row exists so that nobody "fixes" this guard to -c -o by pattern-matching
 # that finding onto this file.
-mkdir -p "$(dirname "$REPO/$Y")"
 cat > "$REPO/$Y" <<EOF
 destinationPath: "s3://${MARK}BUCKET/nova"
 EOF
@@ -291,16 +284,12 @@ fi
 
 # ============================================================================
 echo
-if [ "$(digest "$GUARD")" != "$GUARD_SHA" ]; then
-  echo "FATAL: the guard was not restored to its original content."; fails=$((fails+1))
-fi
+if check_restored; then echo "  restored: the guard is as this run found it"; else fails=$((fails+1)); fi
 leftover="$(cd "$REPO" && git status --porcelain | grep -F -- "$P" || true)"
 if [ -n "$leftover" ]; then
   echo "FATAL: planted files left in the tree or index:"; echo "$leftover" | sed 's/^/    /'
   fails=$((fails+1))
 fi
-echo "  restored: the guard matches its pre-run digest; no planted files remain"
-echo "            in the tree or the index"
 
 echo
 if [ "$fails" -ne 0 ]; then

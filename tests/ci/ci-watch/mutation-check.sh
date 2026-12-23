@@ -13,17 +13,13 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 MANIFEST="$ROOT/infrastructure/controllers/monitoring/ci-watch.yaml"
-MANIFEST_REL="infrastructure/controllers/monitoring/ci-watch.yaml"
 cd "$ROOT"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+. "$ROOT/tests/lib/in-place.sh"
+protect "$MANIFEST"
 
 fails=0
-cp "$MANIFEST" "$WORK/manifest.orig"
-digest() { shasum -a 256 "$1" | awk '{print $1}'; }
-MANIFEST_SHA="$(digest "$MANIFEST")"
-restore() { cp "$WORK/manifest.orig" "$MANIFEST"; }
 
 echo "ci-watch mutation check"
 
@@ -59,10 +55,11 @@ restore
 if [ "$m1_rc" -eq 0 ]; then
   echo "  FAIL - M1 token-leak: the suite PASSED when the token is in metrics"
   fails=$((fails+1))
-elif grep -q "ORB-CIW-08" <<<"$m1_out"; then
+elif grep -q "FAIL ORB-CIW-08" <<<"$m1_out"; then
   echo "  ok   - M1 token-leak is caught by ORB-CIW-08"
 else
-  echo "  ok   - M1 token-leak is caught (suite went red)"
+  echo "  FAIL - M1 token-leak went red, but not on ORB-CIW-08"
+  fails=$((fails+1))
 fi
 
 # --- M2: don't skip archived repos. ORB-CIW-03 must catch it. ---------------
@@ -87,10 +84,11 @@ restore
 if [ "$m2_rc" -eq 0 ]; then
   echo "  FAIL - M2 no-archived-skip: the suite PASSED when archived repos are counted"
   fails=$((fails+1))
-elif grep -q "ORB-CIW-03" <<<"$m2_out"; then
+elif grep -q "FAIL ORB-CIW-03" <<<"$m2_out"; then
   echo "  ok   - M2 no-archived-skip is caught by ORB-CIW-03"
 else
-  echo "  ok   - M2 no-archived-skip is caught (suite went red)"
+  echo "  FAIL - M2 no-archived-skip went red, but not on ORB-CIW-03"
+  fails=$((fails+1))
 fi
 
 # --- M3: stamp never-built repos with 0. ORB-CIW-04 must catch it. ----------
@@ -115,10 +113,11 @@ restore
 if [ "$m3_rc" -eq 0 ]; then
   echo "  FAIL - M3 stamp-never-built: the suite PASSED when never-built repos are stamped 0"
   fails=$((fails+1))
-elif grep -q "ORB-CIW-04" <<<"$m3_out"; then
+elif grep -q "FAIL ORB-CIW-04" <<<"$m3_out"; then
   echo "  ok   - M3 stamp-never-built is caught by ORB-CIW-04"
 else
-  echo "  ok   - M3 stamp-never-built is caught (suite went red)"
+  echo "  FAIL - M3 stamp-never-built went red, but not on ORB-CIW-04"
+  fails=$((fails+1))
 fi
 
 # --- M4: misread ANY failed run as blocked, ignoring its step count. --------
@@ -145,10 +144,11 @@ restore
 if [ "$m4_rc" -eq 0 ]; then
   echo "  FAIL - M4 blocked-ignores-steps: the suite PASSED when step count is ignored"
   fails=$((fails+1))
-elif grep -q "ORB-CIW-11" <<<"$m4_out"; then
+elif grep -q "FAIL ORB-CIW-11" <<<"$m4_out"; then
   echo "  ok   - M4 blocked-ignores-steps is caught by ORB-CIW-11"
 else
-  echo "  ok   - M4 blocked-ignores-steps is caught (suite went red)"
+  echo "  FAIL - M4 blocked-ignores-steps went red, but not on ORB-CIW-11"
+  fails=$((fails+1))
 fi
 
 # --- M5: misread ANY zero-step job as blocked, ignoring its OWN conclusion. -
@@ -177,10 +177,11 @@ restore
 if [ "$m5_rc" -eq 0 ]; then
   echo "  FAIL - M5 blocked-ignores-conclusion: the suite PASSED when job conclusion is ignored"
   fails=$((fails+1))
-elif grep -q "ORB-CIW-13" <<<"$m5_out"; then
+elif grep -q "FAIL ORB-CIW-13" <<<"$m5_out"; then
   echo "  ok   - M5 blocked-ignores-conclusion is caught by ORB-CIW-13"
 else
-  echo "  ok   - M5 blocked-ignores-conclusion is caught (suite went red)"
+  echo "  FAIL - M5 blocked-ignores-conclusion went red, but not on ORB-CIW-13"
+  fails=$((fails+1))
 fi
 
 # --- M6: count a branch build as reviewed. ORB-CIW-15 must catch it. --------
@@ -282,10 +283,7 @@ else
 fi
 
 # --- verify restore ---------------------------------------------------------
-if [ "$(digest "$MANIFEST")" != "$MANIFEST_SHA" ]; then
-  echo "FATAL: $MANIFEST_REL was not restored to its original content."
-  fails=$((fails+1))
-fi
+check_restored || fails=$((fails+1))
 
 echo
 if [ "$fails" -ne 0 ]; then

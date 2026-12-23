@@ -1213,10 +1213,12 @@ data:
             # target added next month needs somebody to remember to write its
             # companion, and nobody will - the rule that is missing is exactly
             # the one nobody notices is missing. This form covers a new target
-            # the moment it is first scraped, with nothing to remember.
+            # in a blackbox-http* job the moment it is first scraped, with
+            # nothing to remember. blackbox-homelab and blackbox-vsz are outside
+            # it and have alerts of their own.
             #
-            # HOW IT WORKS: the left side lists every blackbox target seen in
-            # the last 6h, the right side lists the ones being scraped now, and
+            # HOW IT WORKS: the left side lists every blackbox-http* target seen
+            # in the last 6h, the right side lists the ones being scraped now, and
             # `unless` leaves the ones that have STOPPED. A target that never
             # existed is not in either set, so a typo in a new target is not
             # caught here - that is ScrapeTargetDown's absence to explain, and

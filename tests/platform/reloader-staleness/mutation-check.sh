@@ -17,16 +17,12 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT"
 
 MANIFEST="$ROOT/infrastructure/configs/checks/reloader-staleness.yaml"
-MANIFEST_REL="infrastructure/configs/checks/reloader-staleness.yaml"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+. "$ROOT/tests/lib/in-place.sh"
+protect "$MANIFEST"
 
 fails=0
-cp "$MANIFEST" "$WORK/orig"
-digest() { shasum -a 256 "$1" | awk '{print $1}'; }
-MANIFEST_SHA="$(digest "$MANIFEST")"
-restore() { cp "$WORK/orig" "$MANIFEST"; }
 
 replace_once() {   # replace_once <file> <old-file> <new-file>
   python3 - "$1" "$2" "$3" <<'PY'
@@ -182,10 +178,7 @@ fi
 
 # --- verify restore ---------------------------------------------------------
 restore
-if [ "$(digest "$MANIFEST")" != "$MANIFEST_SHA" ]; then
-  echo "FATAL: $MANIFEST_REL was not restored to its original content."
-  fails=$((fails+1))
-fi
+check_restored || fails=$((fails+1))
 
 echo
 if [ "$fails" -ne 0 ]; then

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Every Flux object the repo declares is an event source of the flux-failures Alert.
+"""Every Flux object of a WATCHED kind is an event source of the flux-failures Alert.
+
+HelmRepository and GitRepository are not watched: FluxResourceNotReady alerts on
+both, from the readiness kube-state-metrics exports.
 
 notification-controller matches an eventSource's `namespace` EXACTLY (an empty
 one means the Alert's own). `namespace: "*"` is not a wildcard: it matched
