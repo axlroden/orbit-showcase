@@ -35,3 +35,7 @@ liftoff_wildcard :: PROVISIONAL, SAME AS app. *.liftoff.example.com is liftoff's
 
 hub :: RAW UDP WIREGUARD ON :51822, WHICH CLOUDFLARE'S PROXY CANNOT CARRY AT ALL. Every gateway dials this name as its WireGuard endpoint (the unpublished ha-plan.md item 2 step 1); the proxy carries HTTP(S) on a fixed port set and nothing else, so a proxied record here would not weaken the tunnel, it would break every gateway's only path to RADIUS and nova outright. Same mechanism as k8s_underlay. Permanent.
 hub2 :: RAW UDP WIREGUARD ON :51822, WHICH CLOUDFLARE'S PROXY CANNOT CARRY AT ALL. The second WireGuard hub's endpoint, the same mechanism and the same reason as hub above: a proxied record would break the only path of every gateway that dials hub 2. Permanent.
+
+india :: ONE RESOURCE, FOUR NAMES, AND THREE OF THEM CANNOT BE PROXIED. portal.acme.cc is WALLED GARDEN (hotspot_login's mechanism), vpn is raw UDP WireGuard (hub's), k8s is raw TLS on :6443 (k8s_underlay's). admin.acme.cc is only PROVISIONAL, same as app: it flips with app, and then it needs a resource of its own. Nothing is published while var.india_ipv4 is empty.
+
+india_portal_wildcard :: WALLED GARDEN, same mechanism as portal_wildcard: an unauthenticated guest in the India region must reach *.portal.acme.cc directly. Permanent.

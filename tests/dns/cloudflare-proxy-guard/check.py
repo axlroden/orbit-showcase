@@ -44,17 +44,22 @@
 # named load balancer to its pool(s), and treat the record as origin-pointing
 # only if that pool's origins are drawn from one of ORIGIN_POOL_VARS - the
 # same mechanism test as the direct-record case, one hop later.
-import os, re, sys
+#
+# WHICH FILES: every terraform/*.tf. It used to read dns.tf alone, so the India
+# records in india.tf, and any record added in another file, were never seen.
+import glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-DNS_TF = os.environ.get("DNS_TF", os.path.join(ROOT, "terraform", "dns.tf"))
-LB_TF = os.environ.get("LB_TF", os.path.join(ROOT, "terraform", "lb.tf"))
+TF_DIR = os.environ.get("TF_DIR", os.path.join(ROOT, "terraform"))
 EXEMPT_FILE = os.path.join(HERE, "EXEMPT")
 
 # The origin. A record whose address is one of these points at our own ingress
-# and is a candidate; anything else points off-origin and is not.
-ORIGIN_VALUES = {"var.ingress_ipv4", "var.ingress_ipv6"}
+# (india_ipv4: the Mumbai node's) and is a candidate.
+ORIGIN_VALUES = {"var.ingress_ipv4", "var.ingress_ipv6", "var.india_ipv4"}
+# Address variables that are somebody else's. An A/AAAA record whose content is
+# a reference in neither set fails, so a new region's variable cannot go unseen.
+OFF_ORIGIN_VALUES = set()
 # Same idea one hop removed, and used for TWO shapes. (a) A Load Balancer pool
 # whose origins are drawn from one of these vars is built over our own machines
 # (every node runs Traefik as a hostNetwork DaemonSet - terraform/lb.tf), not a
@@ -129,6 +134,12 @@ def is_origin_candidate(rtype, addr, lbs, for_each=None):
     return False
 
 
+def is_undeclared(rtype, addr):
+    """An A/AAAA content that is a reference nobody has said is ours or not."""
+    return (rtype in ADDRESS_TYPES and addr not in ORIGIN_VALUES | OFF_ORIGIN_VALUES
+            and addr != "each.value" and not (addr or "").startswith('"'))
+
+
 def load_exempt():
     """`<resource_name> :: <mechanism reason>` per line. Reason mandatory."""
     exempt, errs = {}, []
@@ -150,17 +161,13 @@ def load_exempt():
 
 
 def main():
-    if not os.path.exists(DNS_TF):
-        print("FAIL: %s not found - nothing was checked" % DNS_TF)
-        return 1
-    text = open(DNS_TF, encoding="utf-8").read()
-    lb_text = open(LB_TF, encoding="utf-8").read() if os.path.exists(LB_TF) else ""
-    lbs = load_balancers(lb_text)
+    text = "\n".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob(os.path.join(TF_DIR, "*.tf"))))
+    lbs = load_balancers(text)
     exempt, errs = load_exempt()
     recs = list(records(text))
     if not recs:
-        print("FAIL: no cloudflare_dns_record resources parsed from %s - the file changed shape, "
-              "and an empty result is not a pass" % DNS_TF)
+        print("FAIL: no cloudflare_dns_record resources parsed from %s/*.tf - the files moved or changed "
+              "shape, and an empty result is not a pass" % TF_DIR)
         return 1
 
     candidates = [(n, t, a, p) for (n, t, a, p, fe) in recs if is_origin_candidate(t, a, lbs, fe)]
@@ -170,9 +177,10 @@ def main():
               "var.ingress_ipv4, an A/AAAA record fanned out with content = each.value over a "
               "for_each iterating var.controlplane_ipv4s, or a CNAME to a "
               "cloudflare_load_balancer in %s whose pool origins are var.controlplane_ipv4s)"
-              % LB_TF)
+              % TF_DIR)
         return 1
 
+    undeclared = [(n, a) for (n, t, a, _, _) in recs if is_undeclared(t, a)]
     violations = []
     # An exemption that names a record which is no longer a candidate is stale
     # and must be removed, or the list rots into one nobody trusts.
@@ -194,6 +202,12 @@ def main():
     if stale:
         ok = False
         print("Stale EXEMPT entries (no longer an origin-pointing record): " + ", ".join(stale))
+    if undeclared:
+        ok = False
+        print("FAIL: address record(s) whose content this guard cannot place - add the reference to "
+              "ORIGIN_VALUES if the address is ours, to OFF_ORIGIN_VALUES if it is not:")
+        for n, a in undeclared:
+            print("  %s -> content=%s" % (n, a))
     if violations:
         ok = False
         candidates_by_name = {n: (t, a) for (n, t, a, _) in candidates}

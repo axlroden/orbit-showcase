@@ -1383,7 +1383,7 @@ data:
             # The listbuilder sidecar republishes at least every 6h
             # (LIST_REFRESH) and dnsdist installs a new generation within a
             # second. An age past two refresh periods plus an hour means builds
-            # are failing (a short feed, a dead source, nova unreachable) or
+            # are failing (a short feed, a dead floor source, nova unreachable) or
             # dnsdist is refusing what is built. Filtering is still on - with
             # lists that stop following upstream - so a warning.
             expr: dnsdist_filter_age_seconds > 13 * 3600
@@ -1391,6 +1391,15 @@ data:
             labels: { severity: warning }
             annotations:
               summary: "dnsdist's installed blocklists are {{ $value | humanizeDuration }} old - the listbuilder has not published a generation dnsdist accepted in two refresh periods. Look for BUILD FAILED in the listbuilder log"
+          - alert: DnsdistCategoryStale
+            # An optional category's sources fail while everything else keeps
+            # updating, so the age above stays low. A transient failure is
+            # retried within 5m; an hour means the source is gone or broken.
+            expr: dnsdist_filter_stale_categories > 0
+            for: 1h
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ $value }} optional blocklist category(s) in use cannot be downloaded: hotels that chose them are filtered by the last good list, or not at all for that category where a pod has none. The listbuilder log names them (STALE CATEGORY); fix or remove the source in nova's dnsfilter registry"
           - alert: DnsdistFilterRefused
             # dnsdist re-validates every generation itself (sentinels from both
             # ends of each store, a control that must miss) before swapping
@@ -1485,7 +1494,7 @@ data:
               summary: "ci-watch cannot check the provenance of {{ $labels.app }}'s deployed image tag - an unreviewed build there would not page"
           - alert: DnsdistUpstreamsDown
             # dnsdist forwards everything it lets through to 1.1.1.1 and
-            # 9.9.9.9. With both marked down, guests get blocked names answered
+            # 9.9.9.10. With both marked down, guests get blocked names answered
             # and nothing else: guest internet is effectively out. 2m rides out
             # a health-check blip. Per pod: the Service spreads guests across
             # both replicas, so one pod with nothing up fails its share.

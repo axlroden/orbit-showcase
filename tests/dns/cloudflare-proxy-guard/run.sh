@@ -7,11 +7,12 @@
 # exempted, does NOT flag an off-origin record (the mg_tracking shape), a CNAME
 # to a Load Balancer that is not ours, or a fan-out over a list that is not
 # ours, and still fails closed when NO origin-pointing record can be found at
-# all - then runs the real scan of terraform/dns.tf + terraform/lb.tf.
+# all or an address comes from an undeclared variable - then runs the real scan
+# of terraform/*.tf.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$HERE/check.py"
-FAILS=0; RAN=0; EXPECTED=8
+FAILS=0; RAN=0; EXPECTED=10
 
 # One HCL record block, multi-line to match the real dns.tf shape the parser
 # targets (a one-line block would not parse - and that is the real file's shape).
@@ -55,6 +56,8 @@ base_tf() {
   rec liftoff_wildcard CNAME cloudflare_load_balancer.http_app.name false
   rec hub A var.ingress_ipv4 false
   rec hub2 A var.ingress_ipv4 false
+  rec india A var.india_ipv4 false
+  rec india_portal_wildcard A var.india_ipv4 false
 }
 
 # One HCL load-balancer + pool pair, multi-line to match lb.tf's real shape.
@@ -71,13 +74,13 @@ base_lb_tf() {
 
 run_case() { # run_case <name> <pass|fail> <needle-if-fail>
   local name="$1" want="$2" needle="${3:-}"; RAN=$((RAN+1))
-  local out rc; out="$(DNS_TF="$TF" LB_TF="$LB" python3 "$CHECK" 2>&1)"; rc=$?
+  local out rc; out="$(TF_DIR="$DIR" python3 "$CHECK" 2>&1)"; rc=$?
   if [ "$want" = fail ] && [ "$rc" -ne 0 ] && grep -q "$needle" <<<"$out"; then echo "  ok   $name"
   elif [ "$want" = pass ] && [ "$rc" -eq 0 ]; then echo "  ok   $name"
   else echo "  FAIL $name (wanted $want, rc=$rc)"; printf '%s\n' "$out" | sed 's/^/      /'; FAILS=$((FAILS+1)); fi
 }
 
-TF="$(mktemp)"; LB="$(mktemp)"; trap 'rm -f "$TF" "$LB"' EXIT
+DIR="$(mktemp -d)"; TF="$DIR/dns.tf"; LB="$DIR/lb.tf"; trap 'rm -rf "$DIR"' EXIT
 base_lb_tf > "$LB"
 
 # 1. ORB-CFP-01: a NEW origin-pointing record (CNAME to our LB), proxied=false, no
@@ -135,10 +138,20 @@ run_case "a fanned-out origin record proxied=false with no reason is refused" fa
 { base_tf; rec_fanout vendor_fanout A 'toset(var.some_vendor_ips)' false; } > "$TF"
 run_case "a fan-out over a list that is not ours is not flagged" pass
 
+# 9. ORB-CFP-09: the record of case 01 in another file of terraform/ -> MUST fail.
+base_tf > "$TF"
+rec elsewhere A var.ingress_ipv4 false > "$DIR/india.tf"
+run_case "an origin record in a file other than dns.tf is refused" fail "elsewhere"
+rm "$DIR/india.tf"
+
+# 10. ORB-CFP-10: an address from a variable nobody declared ours or not -> MUST fail.
+{ base_tf; rec newregion A var.new_region_ipv4 false; } > "$TF"
+run_case "an address from an undeclared variable is refused" fail "newregion"
+
 echo
 if [ "$RAN" -ne "$EXPECTED" ]; then echo "== INCOMPLETE: $RAN of $EXPECTED control cases ran"; exit 1; fi
 if [ "$FAILS" -ne 0 ]; then echo "== $FAILS of $EXPECTED control case(s) FAILED"; exit 1; fi
 echo "== COMPLETE: all $EXPECTED control cases behaved as aimed"
 echo
-echo "== the real scan of terraform/dns.tf + terraform/lb.tf =="
+echo "== the real scan of terraform/*.tf =="
 python3 "$CHECK"
