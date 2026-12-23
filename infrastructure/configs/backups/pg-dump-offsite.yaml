@@ -56,14 +56,19 @@ spec:
                   # Custom format (-Fc) compresses and restores selectively;
                   # one self-contained file per database.
                   #
-                  # The nova dump excludes the DATA of the two big analytics
-                  # tables (radius_acct usage history, guest_samples traffic) so
-                  # B2 stays tiny and bounded regardless of fleet growth. Their
+                  # The nova dump excludes the DATA of the tables that gain rows
+                  # per guest device per interval: usage history (radius_acct,
+                  # acct_rollup_hourly and _daily, guest_samples) and WiFi signal
+                  # history (client_rf_*, client_roams). They grow with every
+                  # connected device, and would take the copy of everything else
+                  # down with them at the B2 cap or this job's deadline. Their
                   # SCHEMA is still dumped (a restore recreates them empty), and
-                  # their data is in the barman backup in B2. What stays
-                  # in the off-site dump is the operational core needed to resume
-                  # business: hotels, packages, vouchers, sessions, devices,
-                  # users, PMS. To also keep history off-site, drop these flags.
+                  # their data is in the barman backup in B2. What stays is what
+                  # is needed to resume business (hotels, packages, vouchers,
+                  # sessions, devices, users, PMS) and the per-hotel totals.
+                  # A new nova table of that kind needs a flag here, in
+                  # nova-dump-garage-stopgap.yaml and a line in
+                  # the unpublished nova-dump-exclusions check.
                   ts="$(date -u +%Y%m%d)"
 
                   # WAIT for the network path before touching the database.
@@ -145,6 +150,10 @@ spec:
                         pg_dump -Fc -f "/work/nova-$ts.dump" \
                           --exclude-table-data=radius_acct \
                           --exclude-table-data='guest_samples*' \
+                          --exclude-table-data=acct_rollup_hourly \
+                          --exclude-table-data=acct_rollup_daily \
+                          --exclude-table-data='client_rf_*' \
+                          --exclude-table-data=client_roams \
                           "$DB_URI"
                         ;;
                       *)

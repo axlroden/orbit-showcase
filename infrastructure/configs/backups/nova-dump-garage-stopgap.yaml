@@ -128,13 +128,16 @@ spec:
                   for db in $found; do
                     case "$db" in
                       nova)
-                        # Same exclusions as pg-dump-offsite: the two history
-                        # tables dominate the dump and are reconstructible
-                        # telemetry, not product state.
+                        # Same exclusions as pg-dump-offsite, which says why:
+                        # per-device history, not product state.
                         echo "pg_dump nova -> /work/nova-$ts.dump (excluding heavy history data)"
                         pg_dump -Fc -f "/work/nova-$ts.dump" \
                           --exclude-table-data=radius_acct \
                           --exclude-table-data='guest_samples*' \
+                          --exclude-table-data=acct_rollup_hourly \
+                          --exclude-table-data=acct_rollup_daily \
+                          --exclude-table-data='client_rf_*' \
+                          --exclude-table-data=client_roams \
                           "$DB_URI"
                         ;;
                       *)
