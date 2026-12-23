@@ -49,13 +49,9 @@ for l in open(sys.argv[1]):
     if m: print(m.group(1)); break
 PY
 }
-PREFIXES=$(cm PREFIXES); OWNERS=$(cm OWNERS); POD_NETWORK=$(cm POD_NETWORK); ADMIN_RANGE=$(cm ADMIN_RANGE)
+OWNERS=$(cm OWNERS); POD_NETWORK=$(cm POD_NETWORK); ADMIN_RANGE=$(cm ADMIN_RANGE)
 [ "$ADMIN_RANGE" = 10.64.0.0/14 ] && ok "ADMIN_RANGE is the admin pool 10.64.0.0/14" || bad "ADMIN_RANGE" "$ADMIN_RANGE"
 [ "$POD_NETWORK" = 10.244.0.0/16 ] && ok "POD_NETWORK is flannel's Network" || bad "POD_NETWORK" "$POD_NETWORK"
-case " $PREFIXES " in *" 10.15.0.0/24 "*) ok "PREFIXES routes 10.15.0.0/24" ;; *) bad "PREFIXES routes 10.15.0.0/24" "$PREFIXES" ;; esac
-case " $PREFIXES " in *" 10.15.1.0/24 "*) ok "PREFIXES routes 10.15.1.0/24 (hub 2)" ;; *) bad "PREFIXES routes 10.15.1.0/24" "$PREFIXES" ;; esac
-# Every prefix has an owner entry, and the owner list covers site 1 for the old prefixes.
-for p in $PREFIXES; do case " $OWNERS " in *" $p="*) ok "OWNERS has an entry for $p" ;; *) bad "OWNERS has an entry for $p" "$OWNERS" ;; esac; done
 case " $OWNERS " in *" 10.15.0.0/24=1 "*) ok "10.15.0.0/24 is owned by site 1" ;; *) bad "10.15.0.0/24 is owned by site 1" "$OWNERS" ;; esac
 case " $OWNERS " in *" 10.15.1.0/24=2 "*) ok "10.15.1.0/24 is owned by site 2" ;; *) bad "10.15.1.0/24 is owned by site 2" "$OWNERS" ;; esac
 case " $OWNERS " in *" $ADMIN_RANGE=1 "*|*" $ADMIN_RANGE=1") ok "the admin range is site 1 ONLY (no failover to hub 2 until its admin path is proved)" ;; *) bad "the admin range is site 1 only" "$OWNERS" ;; esac
@@ -63,7 +59,6 @@ case " $OWNERS " in *" $ADMIN_RANGE=1 "*|*" $ADMIN_RANGE=1") ok "the admin range
 OWNERS_SHIPPED=$OWNERS
 OWNERS_FAILOVER=$(printf '%s' "$OWNERS" | sed "s#$ADMIN_RANGE=1#$ADMIN_RANGE=1,2#")
 S1PREFIXES=$(for t in $OWNERS; do case "${t#*=}" in 1|1,*) echo "${t%%=*}";; esac; done)
-case " $PREFIXES " in *" $ADMIN_RANGE "*) ok "PREFIXES routes the admin range" ;; *) bad "PREFIXES routes the admin range" "$PREFIXES" ;; esac
 grep -q '"Network": "10.244.0.0/16"' "$ROOT/infrastructure/controllers/flannel-cfg/configmap.yaml" \
   && ok "flannel's Network matches POD_NETWORK" || bad "flannel's Network matches POD_NETWORK"
 
@@ -145,17 +140,8 @@ start() {  # start <script> <node>: fresh FIX, the given node name
   : > "$FIX/routes"; : > "$FIX/ip.log"; : > "$FIX/ipt.log"; rm -rf "$SEEN"
 }
 run() { NODE_NAME=$2 sh "$WORK/$1" > "$WORK/out.log" 2>&1 & PID=$!; }
-# wg-portal pods, pretty-printed as the API serves them: run on these nodes.
+# hub agent pods, pretty-printed as the API serves them: wg-hub-agent-hub-<node> on <node>, plus an unrelated pod that must never count.
 pods() {
-  local items="" n
-  for n in "$@"; do
-    items="$items${items:+,}{\"metadata\":{\"name\":\"wg-portal-$n\",\"labels\":{\"app.kubernetes.io/name\":\"wg-portal\"}},\"spec\":{\"nodeName\":\"$n\"},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}"
-  done
-  printf '{"items":[%s]}\n' "$items" | jq . > "$FIX/pods"
-}
-
-# hub agent pods: wg-hub-agent-hub-<node> on <node> (label app), plus an unrelated pod that must never count.
-agentpods() {
   local items="" n
   for n in "$@"; do
     items="$items${items:+,}{\"metadata\":{\"name\":\"wg-hub-agent-hub-$n\",\"labels\":{\"app\":\"wg-hub-agent-hub\"}},\"spec\":{\"nodeName\":\"$n\"},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}"
@@ -165,7 +151,7 @@ agentpods() {
 }
 
 export PATH="$WORK/bin:$PATH" SA="$WORK/sa" API=http://stub ALIVE="$WORK/alive"
-export INTERVAL=1 CONFIRM=2 PREFIXES OWNERS POD_NETWORK ADMIN_RANGE SEEN="$WORK/seen"
+export INTERVAL=1 CONFIRM=2 OWNERS POD_NETWORK ADMIN_RANGE SEEN="$WORK/seen"
 
 echo "== route.sh on a node that is not the hub"
 start route.sh n1; pods hub; echo 10.244.1.0/24 > "$FIX/cidr"
@@ -186,21 +172,14 @@ grep -qxF "$ADMIN_RANGE|187|via 10.244.2.0 dev flannel.1 proto isis scope link o
   && ok "admin range follows the hub to its new gateway" || bad "admin range follows the hub" "$(cat "$FIX/routes")"
 echo down > "$FIX/mode"; : > "$FIX/ip.log"; settle
 grep -q 'replace\|del' "$FIX/ip.log" && bad "unreadable API leaves routes alone" "$(cat "$FIX/ip.log")" || ok "unreadable API leaves routes alone"
-echo up > "$FIX/mode"; pods hub hub2; : > "$FIX/ip.log"; settle
-grep -q 'replace\|del' "$FIX/ip.log" && bad "two ready wg-portal pods leave routes alone" "$(cat "$FIX/ip.log")" || ok "two ready wg-portal pods leave routes alone"
+echo up > "$FIX/mode"; pods hub hub2; echo 10.244.3.0/24 > "$FIX/cidr"; : > "$FIX/ip.log"; settle
+grep -q 'replace\|del' "$FIX/ip.log" && bad "two ready hub pods leave routes alone" "$(cat "$FIX/ip.log")" || ok "two ready hub pods leave routes alone"
 
-echo "== route.sh: wg-portal is gone, the hub agent pod is the hub (window 2)"
-start route.sh n1; agentpods hub; echo 10.244.1.0/24 > "$FIX/cidr"
-run route.sh n1; settle 1
-grep -qxF "$ADMIN_RANGE|187|via 10.244.1.0 dev flannel.1 proto isis scope link onlink" "$FIX/routes" \
-  && ok "with no wg-portal pod the hub agent's node is the hub, and a node-role pod elsewhere is ignored" || bad "routes follow the hub agent pod" "$(cat "$FIX/routes")"
-: > "$FIX/ip.log"; echo 10.244.2.0/24 > "$FIX/cidr"; agentpods hub hub2; settle
-grep -q 'replace\|del' "$FIX/ip.log" && bad "two ready hub agent pods leave routes alone" "$(cat "$FIX/ip.log")" || ok "two ready hub agent pods leave routes alone"
-: > "$FIX/ip.log"; pods hub; items=$(jq -c '.items[0]' "$FIX/pods"); agentpods hub; jq --argjson w "$items" '.items += [$w]' "$FIX/pods" > "$FIX/pods.2" && mv "$FIX/pods.2" "$FIX/pods"; echo 10.244.3.0/24 > "$FIX/cidr"; settle
-# the routes still point at 10.244.1.0 (the case above left them alone); hub's gateway is now 10.244.3.0. With both pods on
+: > "$FIX/ip.log"; pods hub hub; settle
+# the routes still point at 10.244.2.0 (the case above left them alone); hub's gateway is now 10.244.3.0. With both pods on
 # `hub` the loop must move the routes there, which only happens when the one node counts once (counted twice, n=2 leaves them).
 grep -qxF "$ADMIN_RANGE|187|via 10.244.3.0 dev flannel.1 proto isis scope link onlink" "$FIX/routes" \
-  && ok "wg-portal and the hub agent on one node count once (routes follow it)" || bad "wg-portal and the hub agent on one node count once" "$(cat "$FIX/routes")"
+  && ok "two hub pods on one node count once (routes follow it)" || bad "two hub pods on one node count once" "$(cat "$FIX/routes")"
 
 echo "== route.sh: a foreign admin-range route is never replaced"
 start route.sh n1; pods hub; echo 10.244.1.0/24 > "$FIX/cidr"

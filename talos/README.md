@@ -14,7 +14,7 @@ The cluster's machine configuration lives here as data, rendered and applied by
 | `topf.yaml` | the cluster: versions, endpoint, schematic, the three nodes, values the patches read |
 | `schematic.yaml` | Image Factory schematic (system extensions); topf computes its id locally |
 | `patches/` | the machine config, as strategic-merge patches: `all/`, `control-plane/`, `node/<host>/` ([patches/README.md](patches/README.md)) |
-| `patches/node/<host>/10-ingress-firewall.yaml` | the host ingress firewall, one copy per node; read its header first |
+| `patches/all/10-ingress-firewall.yaml` | the host ingress firewall, the same on every node; `patches/node/<host>/` adds ports only one node serves; read its header first |
 
 topf renders each node's config from these files plus a secrets bundle: the CA
 keys, bootstrap token and cluster id and secret. The platform keeps its bundle
@@ -99,33 +99,36 @@ deploy/coredns`.
 
 ## Host ingress firewall drill
 
-Every node runs the firewall from `patches/node/<host>/`. `topf` renders
-everything under `patches/`, so a committed file is applied by the next routine
-`topf apply` without `--mode try`. To bring it to another node (`<host>`):
+Every node runs the firewall from `patches/all/10-ingress-firewall.yaml`; ports
+that only one node serves are in `patches/node/<host>/10-ingress-firewall.yaml`.
+`topf` renders everything under `patches/`, so a merged change changes no node
+until `topf apply`, and the next routine `topf apply` applies it without
+`--mode try`. So apply a rule change by hand, one node at a time, the hub node
+last:
 
-1. In a local tree only (not committed), copy an existing node's file to
-   `patches/node/<host>/10-ingress-firewall.yaml`. Then fix what belongs to
-   the node it came from: the header line naming the node, and any hostPorts
-   pinned to it. Re-check the rules against
-   `kubectl get pods,svc -A -o wide` on the new node.
-2. Dry run without `topf`: `talosctl -n <ip> patch mc --mode try --dry-run
-   --patch @patches/node/<host>/10-ingress-firewall.yaml` (keeps the secrets on
-   the node). With `topf`: `topf apply --dry-run --nodes-filter '^<host>$'`.
-   The only diff is the firewall documents.
+1. Check the rules against `kubectl get pods,svc -A -o wide` (hostPorts,
+   externalIPs and NodePorts are filtered too).
+2. Dry run: `topf apply --dry-run --nodes-filter '^<host>$'`. Without `topf`:
+   `talosctl -n <ip> patch mc --mode try --dry-run --patch
+   @patches/all/10-ingress-firewall.yaml` (keeps the secrets on the node; a
+   rule's port and source lists are replaced, not appended to). The only diff is
+   the firewall documents. `patch mc` does not remove a rule that the file no longer
+   has; `topf apply` does.
 3. Apply in try mode: `topf apply --nodes-filter '^<host>$' --mode try`, or
    `talosctl patch mc --mode try --timeout 10m --patch @<file>`. The node should
    revert on its own when the timeout runs out; verify ingress, the Talos API
    (:50000), etcd and KubeSpan inside that window. The revert has not been
-   observed for `patch mc`: on one node a confirming `patch mc --mode no-reboot`
-   ran inside the window and reported no changes, and the firewall was still
-   there after the timeout, which is what a confirm gives. So keep 6443 and
-   50000 open and have the provider's console ready.
-4. Only after that passes, and before the try timeout runs out (else the node
-   reverts first and needs a second apply), confirm with `--mode no-reboot`.
-   Then commit the file under `patches/node/<host>/`.
+   observed for `patch mc`: on one node a confirming `patch mc --mode no-reboot` ran
+   INSIDE the window and said "no changes detected", and the firewall was there
+   after the timeout, which is what a confirm gives. So have the provider's console
+   ready.
+4. Only after that passes, and BEFORE the try timeout runs out (else the node
+   reverts first and needs a second apply), confirm with `--mode no-reboot`. Then
+   the next node.
 
-Delete the local copy if the drill is abandoned: a forgotten file under
-`patches/` is applied by the next routine apply without `--mode try`.
+A new node gets the shared rules with its first `topf apply`. Before that, add
+its address to the node source lists in the shared file and apply them to the
+nodes that are already running, or they drop its etcd, kubelet and API traffic.
 
 ## Bring-up of a new node (custom ISO)
 

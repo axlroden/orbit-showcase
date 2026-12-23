@@ -1,27 +1,19 @@
-# Talos host ingress firewall. STAGE 2b (50000 and
-# 6443 narrowed). Running on node-3
-# since 2026-11-04 (applied with --mode try, drilled, then confirmed). Same rules
-# as node-4's copy minus the umb-only hostPorts 445 (liftoff) and 2000
-# (btest), which are pinned to umb's address. The hub node does not have it yet.
-#
-# Next node: copy to patches/node/<host>/ in a LOCAL tree, adjust, apply with
-# --mode try, commit after the drill passes (../../../README.md, "Host ingress
-# firewall drill"). Move to patches/all/ once all three nodes run it.
+# Talos host ingress firewall, the same on every node. Ports that only one node
+# serves are in patches/node/<host>/10-ingress-firewall.yaml (today only
+# node-4: liftoff SMB and btest).
 #
 # Why here and not at netcup: the netcup layer counts every source IP as a
 # rule (500 per account) and does not track UDP return state
-# (../netcup-firewall-mechanism.md). Talos nftables is stateful
+# (../../netcup-firewall-mechanism.md). Talos nftables is stateful
 # (established/related replies are allowed), so none of the "return leg" rules
 # that policy needed exist here. Today NO node has a netcup policy attached
 # (checked 2026-11-03: userPolicies [] on 100002/100003/100004), so this is the
-# only host-level protection once applied.
+# only host-level protection.
 #
 # `ingress: block` drops anything unmatched. If :50000 is ever closed by a
-# mistake the repair needs the Talos API, so: stage 1 kept 6443 and 50000 open
-# to the world (stage 2 narrows both; see ingress-talos-api and ingress-admin-apis), and the
-# FIRST apply uses `--mode try` (the node reverts to its
-# previous config by itself after the try timeout). Rollback after a
-# committed apply: remove the file from patches/, `topf apply` (or
+# mistake the repair needs the Talos API, so apply a change to one node at a time
+# with `--mode try` (../../README.md, "Host ingress firewall drill"). Rollback after a
+# committed apply: restore the previous rules, `topf apply` per node (or
 # `talosctl apply-config` the old render), and if :50000 is unreachable use the
 # netcup console / rescue boot.
 #
@@ -38,12 +30,13 @@
 # that runs BEFORE kube-proxy/portmap DNAT and drops every new TCP/UDP packet
 # addressed to ANY node address unless a rule matches. So hostPorts,
 # externalIPs and NodePorts are firewalled although nothing listens on the
-# host; netstat cannot show them. Before each apply run
+# host; netstat cannot show them. Before each change run
 # `kubectl get pods,svc -A -o wide` for hostPort/externalIP/NodePort on the
-# target node and compare with the rules below. Source: Talos
+# nodes and compare with the rules below. Source: Talos
 # internal/app/machined/pkg/controllers/network/nftables_chain_config.go.
-# When the unpublished freeradius app ships (UDP 1814-1815 on 10.15.0.1 AND on ksr's public
-# 203.0.113.14) it needs a rule here before this moves to patches/all/.
+# The unpublished freeradius app is not deployed and has no rule here: the change that deploys it
+# adds UDP 1814-1815, limited to the lab box source and the wg0 ranges, because it
+# also binds the hub node's public address and a rule matches on port only.
 # ICMP: Talos accepts it in block mode but rate-limits to 5 pkt/s, so blackbox
 # or Zabbix ICMP probes of node IPs may flap under load.
 # Governs HOST ingress only; pod-to-pod traffic is NetworkPolicy's job.
@@ -79,7 +72,7 @@ ingress:
   - subnet: 0.0.0.0/0
   - subnet: ::/0
 ---
-# STAGE 2b: Kubernetes API only from the nodes, KubeSpan, pods and
+# Kubernetes API only from the nodes, KubeSpan, pods and
 # the staff WireGuard tunnels.
 #   pods 10.244.0.0/16: every in-cluster client (Flux, controllers, runners)
 #     reaches the API via the kubernetes Service, which DNATs to a node IP:6443;
@@ -94,9 +87,9 @@ ingress:
 #     Cloudflare WARP (the free 1.1.1.1 app) and Workers connect() egress, so
 #     admitting them let anyone reach the apiserver's TLS and pre-auth surface.
 #     A failing monitor is fixed on the 443 path, not by re-admitting them here.
-# A new node (4th node, or a rebuild on a new IP): add its IP here AND in
-# ingress-talos-api on every node BEFORE it joins, or its kubelet and join
-# traffic to the other nodes' 6443 is dropped.
+# A new node (4th node, or a rebuild on a new IP): add its IP to every node source
+# list in this file and apply it to every node BEFORE it joins, or its kubelet and
+# join traffic to the other nodes is dropped.
 # A kubeconfig that points at a node public IP or k8s.example.com from outside
 # the tunnels stops working. Rollback: put back `0.0.0.0/0` and `::/0` and apply.
 apiVersion: v1alpha1
@@ -115,16 +108,15 @@ ingress:
   - subnet: 10.16.0.0/24
   - subnet: 10.16.1.0/24
 ---
-# STAGE 2a: Talos API (apid) only from the three nodes, KubeSpan and
-# the wg1 admin tunnel (10.16.0.0/24, UDP 51821, lives on node-2 only).
-# Also, since ticket, the wg3 staff tunnel (10.16.1.0/24, hub 2, UDP 51821): hub 2 lives on
-# umb-39t, so here talosctl over wg3 arrives masqueraded as umb's address (already admitted):
-# this entry matters only if hub 2 moves to this node. Apply
-# with --mode try, one node at a time.
+# Talos API (apid) only from the three nodes, KubeSpan and the staff tunnels:
+# wg1 (10.16.0.0/24, UDP 51821, on node-2) and wg3 (10.16.1.0/24, hub 2,
+# UDP 51821, on node-4). On the node a tunnel lives on, talosctl arrives
+# from the tunnel address, so its row is load-bearing there; on the other nodes it
+# arrives masqueraded as the tunnel node's address (already admitted), and the row matters
+# only if the hub moves.
 # talosctl over the tunnel: `-e 10.16.0.1`, never the LB name. If ksr-n44 is
-# down the tunnel is down too: repair via the netcup console (server ids in
-# ../../../nodes.md). Rollback: restore the previous
-# `ingress-admin-apis` block (6443 + 50000, 0.0.0.0/0 and ::/0) and apply.
+# down that tunnel is down too: use wg3 (`-e 10.16.1.1`), or repair via the netcup
+# console (server ids in ../../nodes.md).
 apiVersion: v1alpha1
 kind: NetworkRuleConfig
 name: ingress-talos-api
@@ -213,8 +205,10 @@ ingress:
 # node holds the hub (it floats), so the prerouting chain filters them there.
 # nova-radius 1812-1813/udp, dnsdist 53 (externalIPs), li-collector 2055/udp,
 # gateway-syslog 5514-5515 (hostPort on 10.15.0.1). Source is not narrowed: the
-# senders are hotel gateways and their LANs behind wg0, and these addresses are
-# private and unreachable from the internet, so nothing is exposed.
+# senders are hotel gateways and their LANs behind wg0 and wg2. The services bind
+# only to the private hub addresses (10.15.0.1, 10.15.1.1), so the open source
+# exposes nothing: a service that also binds a public address needs its own rule
+# with a narrowed source.
 apiVersion: v1alpha1
 kind: NetworkRuleConfig
 name: ingress-hub-services-udp

@@ -18,8 +18,8 @@
 # exemption without route = never matches.
 #
 # Hubs (ticket, two active hubs): OWNERS maps each prefix to the sites that can own it, and the owner is
-# the one node with a Ready pod of the first listed site that has one (site 1: a wg-portal pod or a
-# wg-hub-agent-hub pod; site 2: a wg-hub-agent-hub-2 pod). 10.15.0.0/24 belongs to site 1, 10.15.1.0/24 to
+# the one node with a Ready pod of the first listed site that has one (site 1: a wg-hub-agent-hub pod;
+# site 2: a wg-hub-agent-hub-2 pod). 10.15.0.0/24 belongs to site 1, 10.15.1.0/24 to
 # site 2, and the admin LANs to site 1 only (OWNERS 10.64.0.0/14=1; see the OWNERS note). Per prefix: zero or several
 # nodes for the site, or an unreadable API, leave that route untouched (the old script froze ALL routes
 # whenever there was not exactly one hub pod, which two hub pods would have triggered). On the owner the
@@ -80,12 +80,10 @@ metadata:
 data:
   INTERVAL: "15"
   CONFIRM: "2"
-  # Prefixes routed to a hub (see header).
-  PREFIXES: "10.15.0.0/24 10.15.1.0/24 10.64.0.0/14"
-  # prefix=sites: the node of the first listed site with a Ready hub pod owns the prefix. Gateways of
-  # site 1 are 10.15.0.0/24, of site 2 10.15.1.0/24. The admin LANs stay on site 1 ONLY. Failing them over to
-  # hub 2 ("=1,2": site 2 owns the range while no site 1 pod is Ready) has no debounce, so every Recreate of the
-  # hub 1 pod would send admin-LAN polling to umb-39t for a scan or more. Add ",2" back only after hub 2 carries
+  # The prefixes routed to a hub, as prefix=sites: the node of the first listed site with a Ready hub pod owns
+  # the prefix. Gateways of site 1 are 10.15.0.0/24, of site 2 10.15.1.0/24. The admin LANs stay on site 1 ONLY.
+  # Failing them over to hub 2 ("=1,2": site 2 owns the range while no site 1 pod is Ready) has no debounce, so every
+  # Recreate of the hub 1 pod would send admin-LAN polling to umb-39t for a scan or more. Add ",2" back only after hub 2 carries
   # the admin path end to end (peers, wg-hub-admin-guard -o wg2, wg-hub-snat -o wg2) and a debounce exists.
   OWNERS: "10.15.0.0/24=1 10.15.1.0/24=2 10.64.0.0/14=1"
   # no-masq: pod traffic to ADMIN_RANGE over flannel.1 keeps its source (see header).
@@ -102,14 +100,11 @@ data:
     log() { echo "wg-hub-route[$NODE_NAME]: $*"; }
     trap 'exit 0' TERM INT
     mkdir -p "$SEEN"
-    # Nodes of the Ready, non-terminating pods of one site. Site 1 is the wg-portal pod or the wg-hub-agent-hub
-    # pod (window 2: wg-portal is at 0 and the hub pod, pinned to the wg0 node, is the only thing that
-    # says where wg0 is); both on one node count once. Site 2 is the wg-hub-agent-hub-2 pod.
+    # Nodes of the Ready, non-terminating pods of one site: wg-hub-agent-hub for site 1 (pinned to the wg0 node),
+    # wg-hub-agent-hub-2 for site 2.
     site_nodes() {
       printf '%s' "$pods" | jq -r --arg site "$1" '[.items[]
-        | select(if $site == "2"
-                 then (.metadata.labels["app"] // "") == "wg-hub-agent-hub-2"
-                 else ((.metadata.labels["app.kubernetes.io/name"] // "") == "wg-portal" or (.metadata.labels["app"] // "") == "wg-hub-agent-hub") end)
+        | select(.metadata.labels["app"] == (if $site == "2" then "wg-hub-agent-hub-2" else "wg-hub-agent-hub" end))
         | select(.metadata.deletionTimestamp == null)
         | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .spec.nodeName] | unique | .[]'
     }
@@ -128,7 +123,7 @@ data:
     while true; do
       date +%s > "$ALIVE"
       if ! pods=$(k8s "/api/v1/namespaces/wg-portal/pods"); then
-        log "cannot list wg-portal pods - leaving routes as they are"; sleep "$INTERVAL" & wait $!; continue
+        log "cannot list the hub pods - leaving routes as they are"; sleep "$INTERVAL" & wait $!; continue
       fi
       for tok in $OWNERS; do
         p=${tok%%=*}; sites=${tok#*=}; sf=$(seen_file "$p")

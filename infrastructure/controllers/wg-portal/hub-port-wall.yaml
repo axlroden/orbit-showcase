@@ -45,12 +45,20 @@ data:
       echo "-A $CHAIN -j DROP"
       echo "COMMIT"
     }
-    # wall <iptables|ip6tables> <sources...>: (re)load the chain if missing, then
-    # make sure the jump exists. Presence check only, never delete-and-reinsert.
+    loaded=" " # tools whose chain THIS process has loaded
+    # wall <iptables|ip6tables> <sources...>: load the chain once per start (the one
+    # found may carry an older allow-list; restore replaces it in one commit) and
+    # again if it goes missing, then make sure the jump exists. The jump is a
+    # presence check only, never delete-and-reinsert.
     wall() {
       ipt=$1; shift
-      if ! "$ipt" -t mangle -S $CHAIN >/dev/null 2>&1; then
-        render "$@" | "$ipt-restore" --noflush && log "$ipt: chain loaded" || log "$ipt: restore FAILED"
+      case "$loaded" in *" $ipt "*) want=no ;; *) want=yes ;; esac
+      if [ "$want" = yes ] || ! "$ipt" -t mangle -S $CHAIN >/dev/null 2>&1; then
+        if render "$@" | "$ipt-restore" --noflush; then
+          loaded="$loaded$ipt "; log "$ipt: chain loaded"
+        else
+          log "$ipt: restore FAILED"
+        fi
       fi
       "$ipt" -t mangle -C INPUT -p tcp -m multiport --dports "$PORTS" -j $CHAIN 2>/dev/null \
         || "$ipt" -t mangle -I INPUT 1 -p tcp -m multiport --dports "$PORTS" -j $CHAIN \

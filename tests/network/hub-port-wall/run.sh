@@ -48,6 +48,7 @@ mkdir -p "$WORK/bin" "$WORK/fix"
 for t in iptables ip6tables; do
   cat > "$WORK/bin/$t-restore" <<STUB
 #!/bin/sh
+[ -e "\$FIX/$t.restore-fails" ] && { cat > /dev/null; exit 4; }
 cat > "\$FIX/$t.restore.\$(ls "\$FIX"/$t.restore.* 2>/dev/null | wc -l | tr -d ' ')"; : > "\$FIX/$t.chain"
 STUB
   cat > "$WORK/bin/$t" <<STUB
@@ -112,6 +113,21 @@ grep -q -- ' -I ' "$FIX/iptables.log" && bad "steady state leaves the jump alone
 rm -f "$FIX/iptables.chain" "$FIX/iptables.jump"; settle
 [ -e "$FIX/iptables.restore.1" ] && ok "missing chain is rebuilt" || bad "missing chain is rebuilt"
 [ -e "$FIX/iptables.jump" ] && ok "missing jump is re-inserted" || bad "missing jump is re-inserted"
+
+# The chain outlives the pod, so a pod restarted with a changed allow-list must
+# replace the chain it finds, also when the first load fails.
+kill $GPID; wait $GPID 2>/dev/null
+: > "$FIX/iptables.restore-fails"; rm -f "$FIX"/iptables.restore.*
+NODE_IPS="203.0.113.7/32" sh "$WORK/wall.sh" > "$WORK/out.log" 2>&1 &
+GPID=$!
+settle 1
+grep -q 'iptables: restore FAILED' "$WORK/out.log" && ok "failed reload is logged" || bad "failed reload is logged" "$(cat "$WORK/out.log")"
+rm -f "$FIX/iptables.restore-fails"; settle
+got=$(grep -- ' -s ' "$R4" 2>/dev/null)
+[ "$got" = "$(printf -- '-A WG-PORTAL-PORTS -s %s -j ACCEPT\n' 203.0.113.7/32 "$POD_CIDR")" ] \
+  && ok "changed NODE_IPS replaces the chain already loaded" || bad "changed NODE_IPS replaces the chain already loaded" "got: $got"
+settle
+[ -e "$FIX/iptables.restore.1" ] && bad "changed list is loaded once" || ok "changed list is loaded once"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
