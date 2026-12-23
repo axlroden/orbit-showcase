@@ -268,8 +268,10 @@ spec:
         - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
-          # Same image as the hub 1 agent (see its comment); its gateway wall is wghub_gateway_wg2.
-          image: ghcr.io/example-org/wg-hub-agent:build-3344@sha256:38bc091b0470c8ad1681bf1313bfab230979b567124617e735d851e5929aedc2
+          # build-3586, nova#1161: a staff device past its date leaves the hub within one pass (10 s) and returns when
+          # it is renewed; hotels and gateways have no date. Rollback: pin build-3344 back, its peers return.
+          # Hub 1 follows once this ran a while. The gateway wall is wghub_gateway_wg2.
+          image: ghcr.io/example-org/wg-hub-agent:build-3586@sha256:516f70d99edbbfce475e62f2fc538a96d316d22a6782e39023ec578bc29e8c2e
           # --enforce-hubs=2,102: wg2 (gateways, hub id 2) and wg3 (staff, id 102). enabled = false on the wg_hubs rows
           # (until ticket step 3) does NOT keep the pod idle: wg_hub_settings_2 does not filter on it, so once the pod
           # holds its Lease the first pass writes the nft table wghub_staff_wg3 and brings up wg2 (10.15.1.1/24, UDP
