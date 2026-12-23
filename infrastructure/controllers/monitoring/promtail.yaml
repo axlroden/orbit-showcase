@@ -35,7 +35,8 @@ spec:
       periodSeconds: 15
       timeoutSeconds: 3
       failureThreshold: 6
-    # Tolerates the actions-runner node taint so the DaemonSet runs on all nodes. Setting
+    # actions-runner is a fallback that keeps the DaemonSet on all nodes: no node carries the taint
+    # since 2026-11-01 (the unpublished zero-downtime-upgrade-plan.md section 9.4). Setting
     # `tolerations` REPLACES the chart defaults, so the control-plane entries are restated.
     tolerations:
       - key: node-role.kubernetes.io/master

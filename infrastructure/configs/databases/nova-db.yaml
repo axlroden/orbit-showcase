@@ -29,9 +29,10 @@ spec:
   instances: 3
   # See controllers/scheduling/priorityclasses.yaml.
   priorityClassName: orbit-critical
-  # Two nodes carry the actions-runner=true:NoSchedule taint. local-path pins a PV
-  # to its node, so without this toleration a replica evicted from one of them
-  # stays Pending forever.
+  # Fallback only: no node carries this taint since 2026-11-01
+  # (the unpublished zero-downtime-upgrade-plan.md section 9.4). If it returns, local-path
+  # pins a PV to its node, so without this toleration a replica evicted from a
+  # tainted node stays Pending forever.
   affinity:
     tolerations:
       - key: actions-runner

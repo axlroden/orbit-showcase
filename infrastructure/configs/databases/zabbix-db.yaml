@@ -35,8 +35,8 @@ spec:
   imageName: ghcr.io/cloudnative-pg/postgresql:17.4
   # Primary plus one replica; not orbit-critical data.
   instances: 2
-  # Same reason as nova-db.yaml: the replica's PV lives on a tainted node
-  # (node-3) and would stay Pending after an eviction without this.
+  # Same fallback as nova-db.yaml: the replica's PV lives on node-3, so if
+  # the taint returns it would stay Pending after an eviction without this.
   affinity:
     tolerations:
       - key: actions-runner

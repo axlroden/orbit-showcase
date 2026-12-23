@@ -40,7 +40,8 @@ spec:
         - key: node.cloudprovider.kubernetes.io/uninitialized
           operator: Exists
           effect: NoSchedule
-        # Two of the three nodes carry this taint; without it CoreDNS fits on one.
+        # Fallback only: no node carries this taint since 2026-11-01
+        # (the unpublished zero-downtime-upgrade-plan.md section 9.4).
         - key: actions-runner
           operator: Equal
           value: "true"

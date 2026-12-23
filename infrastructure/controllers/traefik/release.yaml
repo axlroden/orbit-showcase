@@ -16,8 +16,10 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
     hostNetwork: true
     priorityClassName: orbit-critical
-    # Must tolerate the runner taint, or the DaemonSet silently narrows to one
-    # node and the ingress LB's pool reads unhealthy. Scoped to this taint only.
+    # Fallback only: no node carries the runner taint since 2026-11-01
+    # (the unpublished zero-downtime-upgrade-plan.md section 9.4). If it returns, without this
+    # the DaemonSet silently narrows to one node and the ingress LB's pool reads
+    # unhealthy. Scoped to this taint only.
     tolerations:
       - key: actions-runner
         operator: Equal
