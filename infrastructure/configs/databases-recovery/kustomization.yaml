@@ -6,6 +6,11 @@
 # The recovered cluster archives under a NEW serverName. CNPG refuses to archive
 # into a path that already holds WAL, and the old path must stay untouched because
 # it is what the recovery reads.
+#
+# keep-db, diode-db and netbox-db start with one instance. Each asks for two on
+# separate nodes, and a cluster short of an instance is never Ready, so on one node
+# infra-configs, and with it every app, would wait for a second node. Delete that
+# patch when two nodes are up.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -51,3 +56,11 @@ patches:
       - op: add
         path: /spec/backup/barmanObjectStore/serverName
         value: nova-db-r1
+  - target:
+      group: postgresql.cnpg.io
+      kind: Cluster
+      name: (keep|diode|netbox)-db
+    patch: |-
+      - op: replace
+        path: /spec/instances
+        value: 1
