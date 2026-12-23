@@ -450,6 +450,15 @@ data:
             for: 6h
             labels: { severity: warning }
             annotations: { summary: "cert-manager cert {{ $labels.namespace }}/{{ $labels.name }} was due for renewal more than 2d ago - renewal is stalled" }
+          - alert: ZabbixSamlCertExpiring
+            # Zabbix trusts a pinned copy of Zitadel's SAML signing certificate (zabbix's unpublished sso.yaml) and nothing exports
+            # its expiry, so the date is written here: 1818553276 = 2027-08-18 01:41:16 UTC, that certificate's notAfter.
+            # ORB-ZSSO-14 fails when the two differ. Zitadel replaces its certificate 10 minutes before the old one runs
+            # out, so this is notice to plan the swap for that day, not something to fix the day it fires.
+            expr: vector(1818553276) - time() < 30 * 24 * 3600
+            labels: { severity: warning }
+            annotations:
+              summary: "Zabbix single sign-on stops when Zitadel's SAML certificate runs out on 2027-08-18 01:41 UTC - that day, put the new one from https://auth.example.com/saml/v2/certificate in zabbix's unpublished sso.yaml and its expiry in this rule; the internal Admin login keeps working"
           - alert: NodeClockNotSynchronising
             # THE EARLY SIGNAL, and it is deliberately not the obvious metric.
             #
