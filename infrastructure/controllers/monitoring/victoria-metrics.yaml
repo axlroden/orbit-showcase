@@ -371,8 +371,7 @@ spec:
                   target_label: controller
                 - source_labels: [__meta_kubernetes_pod_name]
                   target_label: pod
-            # li-collector stranger counter: datagrams from non-enrolled sources; should stay 0
-            # (LICollectorStrangerDatagrams).
+            # li-collector: datagrams from non-enrolled sources, and records it lost (the LICollector* alerts).
             - job_name: li-collector
               static_configs:
                 - targets: ["li-collector-metrics.nova.svc:9464"]

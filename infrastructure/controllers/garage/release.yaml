@@ -13,13 +13,13 @@ metadata:
     # A bucket added below without one fails backup-coverage-check.
     backup.example.com/offsite.outline: garage/offsite-backup
     backup.example.com/offsite.li-central: none
-    backup.example.com/offsite-reason.li-central: "board decision ticket 2026-11-07: off-site holds databases only; li-central stays single-copy in Garage"
+    backup.example.com/offsite-reason.li-central: "board decision ticket 2026-11-07: off-site holds databases only; li-central stays single-copy in Garage, so losing that node's disk loses the archive (the unpublished disaster-recovery.md)"
     backup.example.com/offsite.nova-backups: none
     backup.example.com/offsite-reason.nova-backups: in-cluster stopgap copy of nova-db dumps; the off-site copy of the same data is nova/pg-dump-offsite
     backup.example.com/offsite.terraform-state: none
     backup.example.com/offsite-reason.terraform-state: unused since terraform state moved to Cloudflare R2 (orbit#3); garage/offsite-backup syncs the R2 bucket
     backup.example.com/offsite.loki: none
-    backup.example.com/offsite-reason.loki: log chunks with 7d retention; telemetry, not a record
+    backup.example.com/offsite-reason.loki: log chunks with 14d retention; telemetry, not a record
     backup.example.com/offsite.meridian-assets: none
     backup.example.com/offsite-reason.meridian-assets: published installer media, reproducible from the meridian build
     backup.example.com/offsite.attic: none
@@ -63,7 +63,7 @@ spec:
                   command: ["/bin/sh", "-ec"]
                   args:
                     - |
-                      for key in "$KEY_ID_ATTIC:$SECRET_KEY_ATTIC" "$KEY_ID_LOKI:$SECRET_KEY_LOKI" "$KEY_ID_OUTLINE:$SECRET_KEY_OUTLINE" "$KEY_ID_TERRAFORM_STATE:$SECRET_KEY_TERRAFORM_STATE" "$KEY_ID_NOVA_BACKUPS:$SECRET_KEY_NOVA_BACKUPS" "$KEY_ID_MERIDIAN_ASSETS:$SECRET_KEY_MERIDIAN_ASSETS" "$KEY_ID_MEDIA_PUBLISH:$SECRET_KEY_MEDIA_PUBLISH"; do
+                      for key in "$KEY_ID_ATTIC:$SECRET_KEY_ATTIC" "$KEY_ID_LI_COLLECTOR_KEY:$SECRET_KEY_LI_COLLECTOR_KEY" "$KEY_ID_LOKI:$SECRET_KEY_LOKI" "$KEY_ID_OUTLINE:$SECRET_KEY_OUTLINE" "$KEY_ID_TERRAFORM_STATE:$SECRET_KEY_TERRAFORM_STATE" "$KEY_ID_NOVA_BACKUPS:$SECRET_KEY_NOVA_BACKUPS" "$KEY_ID_MERIDIAN_ASSETS:$SECRET_KEY_MERIDIAN_ASSETS" "$KEY_ID_MEDIA_PUBLISH:$SECRET_KEY_MEDIA_PUBLISH"; do
                         id=${key%%:*}; secret=${key#*:}
                         echo "$id" | grep -Eq '^GK[0-9a-fA-F]{24}$' || { echo "invalid Garage key id format" >&2; exit 1; }
                         echo "$secret" | grep -Eq '^[0-9a-fA-F]{64}$' || { echo "invalid Garage secret key format" >&2; exit 1; }
@@ -71,6 +71,8 @@ spec:
                   env:
                     - { name: KEY_ID_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: key-id } } }
                     - { name: SECRET_KEY_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: secret-key } } }
+                    - { name: KEY_ID_LI_COLLECTOR_KEY, valueFrom: { secretKeyRef: { name: garage-key-li-collector-key, key: key-id } } }
+                    - { name: SECRET_KEY_LI_COLLECTOR_KEY, valueFrom: { secretKeyRef: { name: garage-key-li-collector-key, key: secret-key } } }
                     - { name: KEY_ID_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: key-id } } }
                     - { name: SECRET_KEY_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: secret-key } } }
                     - { name: KEY_ID_OUTLINE, valueFrom: { secretKeyRef: { name: garage-key-outline, key: key-id } } }
@@ -98,7 +100,7 @@ spec:
                   args:
                     - |
                       while [ ! -f /barrier/imports-complete ]; do sleep 2; done
-                      for pair in "attic:$AWS_ACCESS_KEY_ID_ATTIC:$AWS_SECRET_ACCESS_KEY_ATTIC:attic" "loki:$AWS_ACCESS_KEY_ID_LOKI:$AWS_SECRET_ACCESS_KEY_LOKI:loki" "outline:$AWS_ACCESS_KEY_ID_OUTLINE:$AWS_SECRET_ACCESS_KEY_OUTLINE:outline" "terraform-state:$AWS_ACCESS_KEY_ID_TERRAFORM_STATE:$AWS_SECRET_ACCESS_KEY_TERRAFORM_STATE:terraform-state" "nova-backups:$AWS_ACCESS_KEY_ID_NOVA_BACKUPS:$AWS_SECRET_ACCESS_KEY_NOVA_BACKUPS:nova-backups" "meridian-assets:$AWS_ACCESS_KEY_ID_MERIDIAN_ASSETS:$AWS_SECRET_ACCESS_KEY_MERIDIAN_ASSETS:meridian-assets" "media-publish:$AWS_ACCESS_KEY_ID_MEDIA_PUBLISH:$AWS_SECRET_ACCESS_KEY_MEDIA_PUBLISH:meridian-assets"; do
+                      for pair in "attic:$AWS_ACCESS_KEY_ID_ATTIC:$AWS_SECRET_ACCESS_KEY_ATTIC:attic" "li-collector-key:$AWS_ACCESS_KEY_ID_LI_COLLECTOR_KEY:$AWS_SECRET_ACCESS_KEY_LI_COLLECTOR_KEY:li-central" "loki:$AWS_ACCESS_KEY_ID_LOKI:$AWS_SECRET_ACCESS_KEY_LOKI:loki" "outline:$AWS_ACCESS_KEY_ID_OUTLINE:$AWS_SECRET_ACCESS_KEY_OUTLINE:outline" "terraform-state:$AWS_ACCESS_KEY_ID_TERRAFORM_STATE:$AWS_SECRET_ACCESS_KEY_TERRAFORM_STATE:terraform-state" "nova-backups:$AWS_ACCESS_KEY_ID_NOVA_BACKUPS:$AWS_SECRET_ACCESS_KEY_NOVA_BACKUPS:nova-backups" "meridian-assets:$AWS_ACCESS_KEY_ID_MERIDIAN_ASSETS:$AWS_SECRET_ACCESS_KEY_MERIDIAN_ASSETS:meridian-assets" "media-publish:$AWS_ACCESS_KEY_ID_MEDIA_PUBLISH:$AWS_SECRET_ACCESS_KEY_MEDIA_PUBLISH:meridian-assets"; do
                         name=${pair%%:*}; rest=${pair#*:}; id=${rest%%:*}; rest=${rest#*:}; secret=${rest%%:*}; bucket=${rest#*:}
                         AWS_ACCESS_KEY_ID="$id" AWS_SECRET_ACCESS_KEY="$secret" aws s3api list-objects-v2 --bucket "$bucket" --max-items 1 --endpoint-url http://garage.garage.svc.cluster.local:3900 --region garage >/dev/null
                         echo "AUTH-OK $name"
@@ -106,6 +108,8 @@ spec:
                   env:
                     - { name: AWS_ACCESS_KEY_ID_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: key-id } } }
                     - { name: AWS_SECRET_ACCESS_KEY_ATTIC, valueFrom: { secretKeyRef: { name: garage-key-attic, key: secret-key } } }
+                    - { name: AWS_ACCESS_KEY_ID_LI_COLLECTOR_KEY, valueFrom: { secretKeyRef: { name: garage-key-li-collector-key, key: key-id } } }
+                    - { name: AWS_SECRET_ACCESS_KEY_LI_COLLECTOR_KEY, valueFrom: { secretKeyRef: { name: garage-key-li-collector-key, key: secret-key } } }
                     - { name: AWS_ACCESS_KEY_ID_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: key-id } } }
                     - { name: AWS_SECRET_ACCESS_KEY_LOKI, valueFrom: { secretKeyRef: { name: garage-key-loki, key: secret-key } } }
                     - { name: AWS_ACCESS_KEY_ID_OUTLINE, valueFrom: { secretKeyRef: { name: garage-key-outline, key: key-id } } }
@@ -280,8 +284,8 @@ spec:
               read: true
               write: true
               owner: true
-        # Put-only on this one bucket, deliberately not `owner`: a leak costs the
-        # media, not the bucket.
+        # Read and write on this one bucket, deliberately not `owner`. Write includes
+        # overwrite and delete, so a leak can replace the published installer images.
         media-publish:
           secretName: garage-key-media-publish
           keyId: key-id
@@ -294,6 +298,8 @@ spec:
       # `key import` 409s in steady state; prove each key via `key info`.
       extraCommands:
         - key info attic
+        # By id: this key was created by hand, so its name in Garage is not known here.
+        - key info "$KEY_ID_LI_COLLECTOR_KEY"
         - key info loki
         - key info outline
         - key info terraform-state

@@ -950,6 +950,33 @@ data:
             expr: increase(nova_li_stranger_datagrams_total[30m]) > 0
             labels: { severity: warning }
             annotations: { summary: "li-collector dropped {{ $value | printf \"%.0f\" }} datagram(s) from a source that is not an enrolled gateway in the last 30m - either a gateway is exporting from an unenrolled address (its records are being dropped) or someone is probing 2055; the collector's log names the source" }
+          # The collector's own losses. Records a hotel must keep by law, so the two rules that mean records are
+          # being lost for good right now are critical. All its counters start at 0 with the process, so a restart
+          # with every nova build fires nothing. Not seen here: what a stopping collector could not store (only its log).
+          - alert: LICollectorRecordsDropped
+            # The buffer (200,000 records) was full, or a batch could not be stored at all. Expected value: zero.
+            expr: increase(nova_li_records_dropped_total[30m]) > 0
+            labels: { severity: critical }
+            annotations: { summary: "li-collector lost {{ $value | printf \"%.0f\" }} connection record(s) in the last 30m that hotels are required to keep - storage has been failing or too slow for longer than its buffer lasts. Its log names the hotel" }
+          - alert: LICollectorHotelWithoutBackend
+            # A hotel in its own bucket whose bucket or LI_BUCKET_<REF>_* keys are missing (nova's unpublished li-collector.yaml).
+            # 15m covers an operator who saved the policy before the keys arrived.
+            expr: nova_li_hotels_without_backend > 0
+            for: 15m
+            labels: { severity: critical }
+            annotations: { summary: "{{ $value | printf \"%.0f\" }} hotel(s) have connection logging on and nowhere to store it, so every record is lost - the hotel's own bucket or its keys are missing. The li-collector log names the hotel" }
+          - alert: LICollectorUploadsFailing
+            # Nothing is lost yet: failed uploads are retried every 30s. A bucket that hangs fails once per
+            # 2 minute timeout, so the window has to be longer than that.
+            expr: increase(nova_li_upload_failures_total[5m]) > 0
+            for: 15m
+            labels: { severity: warning }
+            annotations: { summary: "li-collector has been failing to store connection records for 15m - they are held in memory and are lost once the buffer is full or the pod restarts. Its log names the hotel and the error" }
+          - alert: LICollectorUndecodable
+            # Malformed: another NetFlow version, or cut short. No template: the gateway never described its records.
+            expr: increase(nova_li_malformed_datagrams_total[30m]) + increase(nova_li_sets_without_template_total[30m]) > 0
+            labels: { severity: warning }
+            annotations: { summary: "li-collector could not read {{ $value | printf \"%.0f\" }} datagram(s) or data set(s) from an enrolled gateway in the last 30m, so their connection records are lost - check that gateway's export (IPFIX, with its templates). The log names the gateway once per collector start" }
           - alert: LICollectorAmbiguousExporterAddress
             # TWO HOTELS CLAIM ONE EXPORTER ADDRESS. This is a REGISTRY THAT
             # DISAGREES WITH ITSELF - data hygiene, not an attribution failure.
