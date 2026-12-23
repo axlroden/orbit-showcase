@@ -19,14 +19,15 @@
 # it skips heredoc bodies (where extracted container paths legitimately live).
 # A genuinely intended live /tmp write - vmalert-isolation manipulates the real
 # shared path on purpose, because testing whether other suites touch it is its
-# whole subject - carries an inline `# tmp-ok: <reason still true in six
-# months>` marker, the same standard as an EXEMPT line.
+# whole subject - carries a `# tmp-ok: <reason still true in six months>`
+# marker, on the line or as a comment right above it, the same standard as an
+# EXEMPT line. Python suites are read by their syntax tree (python_writes).
 #
 # HOW IT ALERTS: by exit 1 listing every unexempted write. Its own control is
 # tests/ci/no-shared-tmp/run.sh, which feeds it a file that writes to /tmp and
 # confirms it FATALs, then the isolated form and confirms it passes - because a
 # guard that has never been seen to fire is exactly the class being removed.
-import os, re, sys
+import ast, os, re, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 # Default target is the repo's tests/ tree. A directory argument overrides it,
@@ -58,25 +59,26 @@ def is_quoted(line, position):
 
     The guard examines shell source rather than executing it.  A write-shaped
     string in a quoted grep pattern is data for grep, not shell syntax, so it
-    must not be treated as a redirect by this lexical check.
+    must not be treated as a redirect by this lexical check.  A command
+    substitution inside double quotes is shell syntax again.
     """
-    quote = None
-    escaped = False
-    for char in line[:position]:
-        if quote == "'":
+    opened = [""]
+    i = 0
+    while i < position:
+        char, inside = line[i], opened[-1]
+        if inside == "'":
             if char == "'":
-                quote = None
-            continue
-        if escaped:
-            escaped = False
-            continue
-        if char == "\\":
-            escaped = True
-        elif quote is None and char in "'\"":
-            quote = char
-        elif char == quote:
-            quote = None
-    return quote is not None
+                opened.pop()
+        elif char == "\\":
+            i += 1
+        elif char == '"' and inside == '"' or char == ")" and inside == "(":
+            opened.pop()
+        elif char == '"' or char == "'" and inside != '"':
+            opened.append(char)
+        elif char == "(" and (inside == "(" or line[i - 1:i] == "$"):
+            opened.append(char)
+        i += 1
+    return opened[-1] in ("'", '"')
 
 def live_lines(text):
     """Yield (lineno, line) for lines that are neither comments nor heredoc
@@ -88,22 +90,61 @@ def live_lines(text):
             if line.strip() == heredoc_delim:
                 heredoc_delim = None
             continue
-        # open a heredoc? match <<'DELIM' / <<"DELIM" / <<DELIM / <<-DELIM
-        m = re.search(r'<<-?\s*([\'"]?)([A-Za-z_][A-Za-z0-9_]*)\1', line)
-        if m:
-            heredoc_delim = m.group(2)
-            # the line itself may still carry a write before the <<; scan it
-        stripped = line.lstrip()
-        if stripped.startswith("#"):
+        if line.lstrip().startswith("#"):
             continue
+        # open a heredoc? match <<'DELIM' / <<"DELIM" / <<DELIM / <<-DELIM, not <<<word
+        for m in re.finditer(r'(?<!<)<<-?\s*([\'"]?)([A-Za-z_][A-Za-z0-9_]*)\1', line):
+            if not is_quoted(line, m.start()):
+                heredoc_delim = m.group(2)
+                # the line itself may still carry a write before the <<; scan it
         yield n, line
+
+def shell_writes(text):
+    """Line numbers of the live writes to a literal /tmp path in a shell script."""
+    return [n for n, line in live_lines(text)
+            if any(not is_quoted(line, m.start()) for pat in WRITE_PATTERNS for m in pat.finditer(line))]
+
+def is_tmp_literal(node):
+    if isinstance(node, ast.JoinedStr) and node.values:
+        node = node.values[0]
+    return isinstance(node, ast.Constant) and str(node.value).startswith("/tmp/")
+
+def python_writes(text):
+    """The same for a Python script: a literal /tmp path that is opened for
+    writing, created, copied to, wrapped in a Path, or bound to a name (as
+    VAR=/tmp/x is above). A string that only mentions one is data."""
+    lines = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = [node.value]
+        elif isinstance(node, ast.Call):
+            func = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            mode = [a for a in node.args[1:2] + [k.value for k in node.keywords if k.arg == "mode"]
+                    if isinstance(a, ast.Constant)]
+            if func == "open" and any(set(str(a.value)) & set("wax+") for a in mode) \
+                    or func in ("Path", "mkdir", "makedirs"):
+                targets = node.args[:1]
+            elif func in ("copy", "copy2", "copyfile", "copytree", "move", "rename"):
+                targets = node.args[1:2]
+            else:
+                continue
+        else:
+            continue
+        if any(is_tmp_literal(t) for t in targets):
+            lines.append(node.lineno)
+    return lines
+
+SCANNERS = {".sh": shell_writes, ".py": python_writes}
 
 def main():
     offenders = []
+    scanned = 0
     for dirpath, _, files in os.walk(TESTDIR):
         for f in files:
-            if not f.endswith(".sh"):
+            writes = SCANNERS.get(os.path.splitext(f)[1])
+            if not writes:
                 continue
+            scanned += 1
             p = os.path.join(dirpath, f)
             text = open(p, encoding="utf-8", errors="replace").read()
             # A whole file may be exempt when its /tmp is not shared at all -
@@ -112,12 +153,10 @@ def main():
             # marker line and must still be true in six months.
             if "tmp-ok-file:" in text:
                 continue
-            for n, line in live_lines(text):
-                if "tmp-ok" in line:
-                    continue
-                if any(match and not is_quoted(line, match.start())
-                       for pat in WRITE_PATTERNS
-                       for match in [pat.search(line)]):
+            lines = [""] + text.splitlines()
+            for n in writes(text):
+                line, above = lines[n], lines[n - 1].lstrip()
+                if "tmp-ok" not in line and not (above.startswith("#") and "tmp-ok" in above):
                     offenders.append((os.path.relpath(p, ROOT), n, line.strip()))
     if offenders:
         print("FAIL: test scripts write to a shared literal /tmp path.")
@@ -129,14 +168,8 @@ def main():
             print(f"  {path}:{n}: {line}")
         return 1
     print(f"OK: no test script writes to a shared literal /tmp path "
-          f"({_count_sh()} .sh files scanned)")
+          f"({scanned} .sh and .py files scanned)")
     return 0
-
-def _count_sh():
-    c = 0
-    for dp, _, fs in os.walk(TESTDIR):
-        c += sum(1 for f in fs if f.endswith(".sh"))
-    return c
 
 if __name__ == "__main__":
     sys.exit(main())

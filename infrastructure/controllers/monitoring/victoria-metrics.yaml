@@ -141,7 +141,7 @@ spec:
                 - targets: ["garage.garage.svc:3903"]
             # EVERY namespace with a CNPG cluster must be listed AND the cluster label set: CNPGBackupStale
             # aggregates max by (cluster), so a missing label lets one DB's fresh backup mask another's stale one.
-            # The unpublished cnpg-scrape-coverage check enforces both.
+            # The unpublished cnpg-scrape-coverage check enforces both for the clusters backed up by barman.
             - job_name: cnpg
               kubernetes_sd_configs:
                 - role: pod

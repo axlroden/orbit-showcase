@@ -111,7 +111,10 @@ seen = set()
 for d in docs:
     if d and d["kind"] == "Deployment" and d["metadata"]["name"] in want:
         seen.add(d["metadata"]["name"])
-        for c in d["spec"]["template"]["spec"].get("topologySpreadConstraints", []):
+        spread = d["spec"]["template"]["spec"].get("topologySpreadConstraints")
+        if not spread:
+            bad.append("%s has no topologySpreadConstraints" % d["metadata"]["name"])
+        for c in spread or []:
             if "pod-template-hash" not in c.get("matchLabelKeys", []):
                 bad.append("%s spread lacks matchLabelKeys: [pod-template-hash]" % d["metadata"]["name"])
 missing = [n for n in want if n not in seen]

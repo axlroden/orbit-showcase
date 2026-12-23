@@ -11,7 +11,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$HERE/check.py"
 TMP=/tmp   # built via a var so this script's own source carries no literal write
-FAILS=0; RAN=0; EXPECTED=6
+FAILS=0; RAN=0; EXPECTED=16
 
 run_case() { # run_case <name> <pass|fail> <needle-if-fail>
   local name="$1" want="$2" needle="${3:-}"
@@ -44,6 +44,27 @@ run_case "a /tmp write in a comment is not caught" pass; rm -rf "$FX"
 
 FX="$(mktemp -d)"; printf '%s\n' '#!/bin/sh' "grep -q 'date +%s > $TMP/last-success' manifest" > "$FX/grep-pattern.sh"
 run_case "a redirect inside a quoted grep pattern is not caught" pass; rm -rf "$FX"
+
+# Text that only looks like a heredoc used to blind the scan to the rest of the file.
+FX="$(mktemp -d)"; printf '%s\n' '#!/bin/sh' '# like cat <<EOF' "echo x > $TMP/after-comment" > "$FX/comment-opener.sh"
+run_case "a write below a comment that names a heredoc is caught" fail "after-comment"; rm -rf "$FX"
+
+FX="$(mktemp -d)"; printf '%s\n' '#!/bin/sh' "printf 'cat <<Y' > \"\$W/x\"" 'grep -q x <<<word' "echo x > $TMP/after-string" > "$FX/quoted-opener.sh"
+run_case "a write below a quoted opener or a here-string is caught" fail "after-string"; rm -rf "$FX"
+
+FX="$(mktemp -d)"; printf '%s\n' '#!/bin/sh' "out=\"\$(cmd > $TMP/substituted)\"" > "$FX/substitution.sh"
+run_case "a write inside a quoted command substitution is caught" fail "substituted"; rm -rf "$FX"
+
+FX="$(mktemp -d)"; printf '%s\n' '#!/bin/sh' '# tmp-ok: the reason' "echo x > $TMP/allowed" "echo x > $TMP/below-it" > "$FX/marker.sh"
+run_case "a tmp-ok comment exempts only the line right below it" fail "marker.sh:4"; rm -rf "$FX"
+
+for write in "open('$TMP/py-write', 'w')" "Path('$TMP/py-write').write_text('x')" "os.makedirs(f'$TMP/py-write/{n}')" "OUT = '$TMP/py-write'" "shutil.copy(src, '$TMP/py-write')"; do
+  FX="$(mktemp -d)"; printf '%s\n' "$write" > "$FX/bad.py"
+  run_case "Python: $write is caught" fail "py-write"; rm -rf "$FX"
+done
+
+FX="$(mktemp -d)"; printf '%s\n' "# open('$TMP/x', 'w')" "open('$TMP/x').read()" "assert '$TMP/x' in script, '''open('$TMP/x', 'w')'''" > "$FX/good.py"
+run_case "Python: a comment, a read and a string that only names the path are not caught" pass; rm -rf "$FX"
 
 echo
 if [ "$RAN" -ne "$EXPECTED" ]; then echo "== INCOMPLETE: $RAN of $EXPECTED control cases ran"; exit 1; fi

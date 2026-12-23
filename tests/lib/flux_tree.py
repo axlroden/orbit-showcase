@@ -13,6 +13,7 @@ The walk starts at the root on purpose, unlike tests/lib/flux_render.py, which
 collects every Kustomization file in the tree: there, a ks.yaml that no parent
 renders still counts as defined, and that is the export's failure shape (a
 dependency whose parent entry was dropped with the rest of a directory).
+ORB-NSO-07 fails when the two disagree about this tree.
 """
 import os
 import shutil

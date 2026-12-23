@@ -37,8 +37,21 @@ class Blind(Exception):
 SKIP_DIRS = {".git", ".worktrees", "node_modules", ".terraform", "vendor", "tests", "docs"}
 
 
+def read_docs(root, path):
+    """The documents in one YAML file. One that does not parse is Blind, never skipped."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return list(yaml.safe_load_all(f))
+    except (yaml.YAMLError, UnicodeDecodeError) as e:
+        raise Blind("%s does not parse as YAML: %s" % (os.path.relpath(path, root), e))
+
+
 def flux_paths(root):
     """Paths Flux actually applies, read from every Kustomization CR in the tree.
+
+    A Kustomization file that no parent lists is still counted here, although
+    Flux never applies it. ORB-NSO-07 (the unpublished flux-namespace-order check)
+    fails on one, so these paths are what the cluster has while CI is green.
 
     Read rather than hardcoded. A literal list of roots would be an enumeration,
     and the next path somebody adds would simply not be covered.
@@ -68,11 +81,7 @@ def flux_paths(root):
         for fn in filenames:
             if not fn.endswith((".yaml", ".yml")):
                 continue
-            try:
-                docs = list(yaml.safe_load_all(open(os.path.join(dirpath, fn), encoding="utf-8")))
-            except yaml.YAMLError:
-                continue
-            for d in docs:
+            for d in read_docs(root, os.path.join(dirpath, fn)):
                 # kind alone is not enough: gotk-components.yaml carries many
                 # unrelated documents with a path: somewhere inside them.
                 if not isinstance(d, dict) or d.get("kind") != "Kustomization":
@@ -93,12 +102,12 @@ def rendered_docs(root, paths):
     for rel in paths:
         full = os.path.join(root, rel)
         if not os.path.isdir(full):
-            continue
-        # A Flux path need not be a kustomize root. clusters/prod has no
-        # kustomization.yaml; Flux applies the YAML in it directly, flux-system
-        # controllers included. Treating that as a build failure would have been
-        # this same bug again - refusing to read the thing rather than reading
-        # it the way it is actually applied.
+            raise Blind("Flux path %s is not a directory - whatever it applies cannot be read" % rel)
+        # A Flux path need not be a kustomize root: Flux applies the YAML in a
+        # directory without a kustomization.yaml directly. No path here is one
+        # today. Treating it as a build failure would have been this same bug
+        # again - refusing to read the thing rather than reading it the way it
+        # is actually applied.
         if os.path.exists(os.path.join(full, "kustomization.yaml")) or \
            os.path.exists(os.path.join(full, "kustomization.yml")):
             try:
@@ -115,10 +124,7 @@ def rendered_docs(root, paths):
                 for fn in filenames:
                     if not fn.endswith((".yaml", ".yml")) or ".sops." in fn:
                         continue
-                    try:
-                        docs.extend(yaml.safe_load_all(open(os.path.join(dirpath, fn), encoding="utf-8")))
-                    except yaml.YAMLError:
-                        continue
+                    docs.extend(read_docs(root, os.path.join(dirpath, fn)))
     return docs
 
 
