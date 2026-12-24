@@ -1724,11 +1724,11 @@ data:
           # The helpdesk worker (the unpublished helpdesk-agent app, ticket). Scaled to zero there is no pod, so no
           # scrape target and no `up` series: the Deployment's own availability (kube-state-metrics) is
           # what sees it. Zammad keeps retrying and the worker's sweep catches up on return, so a short
-          # gap loses no mail, only time.
+          # gap loses no mail, only time: a warning, not the level of a guest outage.
           - alert: HelpdeskWorkerDown
             expr: kube_deployment_status_replicas_available{namespace="support",deployment="helpdesk-agent"} < 1
             for: 5m
-            labels: { severity: critical }
+            labels: { severity: warning }
             annotations: { summary: "helpdesk-agent has no available replica for 5m - support mail is not being answered by the assistant" }
           - alert: HelpdeskTurnsFailing
             # outcome="failed": the model call or a Zammad write broke. The ticket gets a note and goes to a
@@ -1736,7 +1736,7 @@ data:
             expr: sum(increase(helpdesk_turns_total{outcome="failed"}[15m])) > 2
             for: 5m
             labels: { severity: warning }
-            annotations: { summary: "helpdesk-agent turns are failing (more than 2 in 15m) - check OmniRoute (the claude connection) and the worker log" }
+            annotations: { summary: "helpdesk-agent turns are failing (more than 2 in 15m) - check OmniRoute (its Anthropic connection) and the worker log" }
           - alert: HelpdeskQueueBacklog
             expr: max(helpdesk_queue_depth) > 10
             for: 10m

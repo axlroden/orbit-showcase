@@ -8,8 +8,8 @@
 # child that needs a different value gets a `patches:` entry in its parent
 # kustomization.yaml, which kustomize applies after this component (zammad's
 # timeout in apps/kustomization.yaml is the one example). wait stays in the
-# child because it differs by design: runner pools and zammad do not block
-# the wave, everything else does.
+# child because it differs by design: runner pools do not block the wave,
+# everything else does.
 #
 # Applied at kustomize build time, not through Flux's spec.patches, so
 # `kustomize build apps` on a laptop and in CI renders exactly what Flux

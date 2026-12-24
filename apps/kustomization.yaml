@@ -24,7 +24,7 @@ resources:
   - renovate/ks.yaml
   - actions-runners
 patches:
-  # zammad's post-install jobs outlive the 5m the component sets.
+  # zammad migrates its database before the pod is Ready, which can outlast the 5m the component sets.
   - target:
       kind: Kustomization
       name: zammad
