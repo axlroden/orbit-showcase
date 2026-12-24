@@ -37,6 +37,18 @@
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\\w+Version: (?<currentValue>\\S+)"
       ],
       "versioningTemplate": "semver"
+    },
+    {
+      "description": "CloudNativePG Cluster spec.imageName, which the kubernetes manager does not read (it only matches `image:`)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^(apps|infrastructure|clusters)/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "\\n\\s*imageName: (?<depName>ghcr\\.io/cloudnative-pg/postgresql):(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)(-system-bookworm)?$"
     }
   ],
   "packageRules": [
@@ -47,6 +59,46 @@
         "ghcr.io/zitadel/zitadel-login"
       ],
       "groupName": "zitadel core and login"
+    },
+    {
+      "description": "Postgres clusters: one PR per manifest, because a merge restarts that cluster and they are rolled one at a time, nova-db last. The plain tags end at 17.11, so the manager's versioning continues on -system-bookworm, the flavor that still carries barman-cloud. ghcr.io publishes no release dates, so with a required timestamp minimumReleaseAge would hold these forever",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/postgresql"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "prPriority": 10,
+      "additionalBranchPrefix": "{{{replace '[^a-z0-9]+' '-' packageFile}}}-",
+      "commitMessageSuffix": "in {{{packageFile}}}"
+    },
+    {
+      "description": "Leaving a plain tag moves the data from Debian 11 to 12, whose glibc sorts text differently, so text indexes need a reindex. Such an update waits on the Dependency Dashboard until someone ticks it. Stops matching once a cluster is on -system-bookworm",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/postgresql"
+      ],
+      "matchCurrentValue": "/^\\d+\\.\\d+$/",
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": [
+        "**Not a routine bump:** Debian 11 to 12 changes how text sorts. Plan a window: after the roll, run `REINDEX DATABASE` and then `ALTER DATABASE ... REFRESH COLLATION VERSION` in every database of this cluster."
+      ]
+    },
+    {
+      "description": "A Postgres major on a Cluster makes CloudNativePG run pg_upgrade with the cluster offline: a planned migration, never a routine bump",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/postgresql"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
     },
     {
       "description": "The runner scale-set chart and its controller chart must move together (same release train): the controller source in infrastructure/controllers/actions-runners and the 17 pool copies in apps/actions-runners/base/chart-sources.yaml, which the unpublished flux-tenancy check keeps on one version",

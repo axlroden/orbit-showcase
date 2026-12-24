@@ -5,19 +5,19 @@ metadata:
     namespace: flux-system
 type: kubernetes.io/dockerconfigjson
 stringData:
-    .dockerconfigjson: ENC[AES256_GCM,data:vw8=,iv:p8q49zxFTLG8dymiJe/bWBWSGn+L32ZlKAXgLK2WoIM=,tag:rqu+RtrFFi/phPLn42Danw==,type:str]
+    .dockerconfigjson: ENC[AES256_GCM,data:d/A=,iv:dvuprczmKlp1qTWhV74+kodex/S4oqxCtai8PwDmFos=,tag:Fla4kVJC1RPHXkVmZlfmyg==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBDdFpzV25ZeHh6YlNhUTE4
-            eXpyTzNkRUpkRjFDcG5adDV3MHI0N0RNN2pZCmtaTElVUkJ4MEFLUlMrdmF5cGpQ
-            Q1ZGbWY3ZmY1M3RGUE40KzlVOHl4eWsKLS0tIDcra25NNWoyUWhjZkkxNlJndG41
-            b0MwNVNnRGVncWREZ0FuYlBXZDZHTFEKC6lCIjEU9Vb94hGWDh3H5j5OffouUWC9
-            rER+qi63lLrRjIwh7qA6PzuRdMQPz7N5yIRhL/ItPMZFgMYGjdCeeA==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBsVW1CeVZaaFJDRjdRV0xG
+            VGRoa3VUVFNMczZKVGJkcmNWM0dobFFHdmswCnAwQmhmWmdsQ2FQNmlSMGpadUw3
+            VzcwQjl6ZEVpQk1uSFNZYUZMcU9yTE0KLS0tIHRXdkRXbTdJNVJUYWJUbHpVeHRS
+            alRUbVowcy9WMUZ4cEVpZU1vV2hxSk0KwDas0tjgr32ovDnXREbsob6H1TNZsypG
+            nv6scYIuTMtOMGZrfoZi6GJd7y2Pva4AQJyIVur7OXafMWUBwEEp+g==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-24T00:35:56Z"
-    mac: ENC[AES256_GCM,data:7MO5e32/q2tU38vH1LlwKfjFX0M7haBccC0x6B54gBsmp3PnED++emUr4iKl/OEdxhu88fg2jyGOhegKk6s4/K6um3/uf7LcDJ/9/WOQkOtEANO8dC+urTdriDrG34vKWEQLYOluv/eaHeChWPaWW+pdB0tWLBWwZV5OuvmGlAE=,iv:FlpfJ0f7segSgrbC7bvlfp9JTqugObLfOqCr/JdtiN0=,tag:2ZiC6gtQTkPgS3I7EKQzCg==,type:str]
+    lastmodified: "2026-12-24T04:48:23Z"
+    mac: ENC[AES256_GCM,data:U6Rngu16fuzgO8mzaR1tDld2/nV2VkehhBQcZbaoykpDH0WQe4YPpFgR41RaA8UOlmPUJt6VemWT/Y7BtIQMXvmugONPkuXoXx+HftX8dMR9CFVI5o0UObxKdyqi4Fxc2SXA1cRhcNOszWykBzJ1xSJdvU+8M+Pjq8Pp4Kr3xUk=,iv:KJMIRZFcb9cUqtSWmdBXMg2YVnHL0REcHLemy9cK2sY=,tag:9SnIHtfWEoVWgAjDJDRRGA==,type:str]
     version: 3.13.3
