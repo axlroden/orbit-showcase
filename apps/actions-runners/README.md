@@ -32,7 +32,7 @@ isolated on purpose so a broken file in one cannot take down another.
   pool may.
 - `nova` and the `*-image` pools use kubernetes mode: the job runs in a second
   pod next to the runner pod, on the same node. The scheduler places it
-  (`ACTIONS_RUNNER_USE_KUBE_SCHEDULER`), so on a full node it waits Pending, up
+  (`ACTIONS_RUNNER_HOOK_RWO`), so on a full node it waits Pending, up
   to `ACTIONS_RUNNER_PREPARE_JOB_TIMEOUT_SECONDS`, and then the job fails.
 - Every other pool runs the job's steps in the runner pod itself. On full nodes
   that pod waits Pending and the job stays queued on GitHub.
