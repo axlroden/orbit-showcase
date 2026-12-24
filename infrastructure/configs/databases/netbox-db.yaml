@@ -8,6 +8,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: netbox
+  annotations:
+    # Pruning the namespace would delete the database in it, whatever the Cluster says.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted

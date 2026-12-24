@@ -6,6 +6,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: keep
+  annotations:
+    # Pruning the namespace would delete the database in it, whatever the Cluster says.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     # Keep's images run non-root and CNPG satisfies restricted.
     pod-security.kubernetes.io/enforce: restricted

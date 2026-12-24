@@ -143,11 +143,16 @@ spec:
                   # password already exists as the <app>-db-role secret the
                   # Cluster's managed.roles creates. No superuser is introduced
                   # for backups: enableSuperuserAccess stays false.
+                  #
+                  # pg_stat_statements is created by CNPG in every database and
+                  # owned by the superuser: in a dump it only makes a restore as
+                  # the owner fail.
                   for db in $found; do
                     case "$db" in
                       nova)
                         echo "pg_dump nova -> /work/nova-$ts.dump (excluding heavy history data)"
                         pg_dump -Fc -f "/work/nova-$ts.dump" \
+                          --exclude-extension=pg_stat_statements \
                           --exclude-table-data=radius_acct \
                           --exclude-table-data='guest_samples*' \
                           --exclude-table-data=acct_rollup_hourly \
@@ -165,6 +170,7 @@ spec:
                         export PGPASSWORD
                         echo "pg_dump $db -> /work/$db-$ts.dump"
                         pg_dump -Fc -f "/work/$db-$ts.dump" \
+                          --exclude-extension=pg_stat_statements \
                           -h nova-db-rw -p 5432 -U "$db" "$db"
                         unset PGPASSWORD
                         ;;

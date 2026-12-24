@@ -14,6 +14,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: zabbix
+  annotations:
+    # Pruning the namespace would delete the database in it, whatever the Cluster says.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     # CNPG satisfies `restricted` (non-root, drop ALL, RuntimeDefault).
     pod-security.kubernetes.io/enforce: restricted

@@ -2,6 +2,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: monitoring
+  annotations:
+    # Pruning the namespace would delete the volumes in it.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     # promtail reads pod logs via hostPath (/var/log/pods), which the cluster's
     # default baseline PSA forbids. The pods themselves stay hardened.

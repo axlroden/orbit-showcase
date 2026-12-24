@@ -5,6 +5,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: nova
+  annotations:
+    # Pruning the namespace would delete the database in it, whatever the Cluster says.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     # nova-api binds RADIUS host ports, which baseline PSA forbids.
     pod-security.kubernetes.io/enforce: privileged
@@ -31,6 +34,10 @@ spec:
   instances: 3
   # See controllers/scheduling/priorityclasses.yaml.
   priorityClassName: orbit-critical
+  # The clients hold pooled connections that never close by themselves. With the
+  # default (180) Postgres waits 3 minutes for them on every restart and refuses new
+  # connections meanwhile. 0 closes them at once.
+  smartShutdownTimeout: 0
   # Fallback only: no node carries this taint since 2026-11-01
   # (the unpublished zero-downtime-upgrade-plan.md section 9.4). If it returns, local-path
   # pins a PV to its node, so without this toleration a replica evicted from a
@@ -51,6 +58,26 @@ spec:
       # The price: if all three instances are lost, up to the last hour of writes never
       # reached B2 (the unpublished disaster-recovery.md, "What a lost site costs").
       archive_timeout: 1h
+      # The most connections every client opens while a release rolls everything.
+      # A pod that is stopping keeps its pool while the next one starts:
+      #   nova-api 4 pods x 13 = 52, nova-radius and -2 4 pods x 10 = 40,
+      #   li-collector 10, li-purge 10, migrate, dumps and grants 5,
+      #   wg-hub-agents 12 + 8 (one per CPU of their node),
+      #   zitadel 4 pods x 10 + setup 10 = 50, glitchtip 20, outline 5,
+      #   CNPG and the superuser reserve 10: 222 in all.
+      # nova's MDM connections have no limit and come on top.
+      # Do not lower this in a change that also recreates the pods (a revert does): a
+      # replica then crash-loops until its pod and claim are deleted.
+      max_connections: "300"
+      shared_buffers: 1GB
+      work_mem: 16MB
+      # Slow statements go to the pod log, and from there to Loki. Without their
+      # parameters: those are guest names, codes and tokens.
+      log_min_duration_statement: 1s
+      log_parameter_max_length: "0"
+      # Any pg_stat_statements setting makes CNPG load it and create the extension
+      # in every database. Utility statements stay out: ALTER ROLE has passwords in it.
+      pg_stat_statements.track_utility: "off"
   bootstrap:
     initdb:
       database: nova
@@ -102,8 +129,8 @@ spec:
       # (plane was retired by hand; wgportal the GitOps way, N7.)
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
+      cpu: 500m
+      memory: 2Gi # shared_buffers plus about 1Gi for the connections
   # Continuous WAL + nightly base backups (../backups/nova-db-backup.yaml) through the
   # Barman Cloud plugin. pg-dump-offsite adds bounded logical dumps.
   plugins:

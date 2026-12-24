@@ -2,6 +2,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: attic
+  annotations:
+    # Pruning the namespace would delete the volumes in it.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     # Explicit baseline (otherwise inherited from Talos's default, invisible in
     # review). Not restricted: atticd sets no allowPrivilegeEscalation=false and keeps capabilities.

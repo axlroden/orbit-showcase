@@ -2,6 +2,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: builder
+  annotations:
+    # Pruning the namespace would delete the volumes in it.
+    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     # baseline, not privileged: the builder pod asks for no privilege, only
     # runAsUser 0, which baseline admits. privileged would let anything that
