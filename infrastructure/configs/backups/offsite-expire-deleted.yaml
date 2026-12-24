@@ -1,0 +1,192 @@
+# B2 keeps every replaced or deleted file for 30 days, and those count against the
+# storage cap. barman and the dump jobs keep their own history, so for their two
+# folders 3 days is enough (the unpublished disaster-recovery.md, "Lifecycle rules").
+# This does what a B2 lifecycle rule would do: our key may not set one, only the
+# account owner in the B2 console. Once those rules are set there, delete this job.
+#
+# It removes only a version that was replaced or deleted more than KEEP_DAYS ago,
+# and a delete marker with nothing left under it. A current file is never touched.
+# The other folders (wiki, Terraform state, OmniRoute) are mirrors without a history
+# of their own; they keep the 30 days and are not listed here.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: offsite-expire-deleted
+  namespace: garage
+spec:
+  schedule: "30 4 * * *" # after the last dump (04:20 keep), before offsite-cap-check (04:40)
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      # 21600 is JobFailed's own window (vmalert.yaml), so a failed Job is deleted only
+      # once the alert stopped counting it. If this stops working for longer, the
+      # usage grows and OffsiteStorageNearCap says so.
+      ttlSecondsAfterFinished: 21600
+      activeDeadlineSeconds: 900
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: offsite-expire-deleted # selected by its egress policy (controllers/garage/networkpolicy.yaml)
+        spec:
+          automountServiceAccountToken: false
+          priorityClassName: orbit-batch
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # rclone encrypts folder names. Work out what pg-dumps is called in the
+            # bucket; this needs the passphrase and contacts nobody.
+            - name: folder-name
+              image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  export RCLONE_CONFIG_DST_TYPE=crypt RCLONE_CONFIG_DST_REMOTE=/tmp
+                  RCLONE_CONFIG_DST_PASSWORD="$(rclone obscure "$B2_CRYPT_PASSPHRASE")"
+                  RCLONE_CONFIG_DST_PASSWORD2="$(rclone obscure "$B2_CRYPT_SALT")"
+                  export RCLONE_CONFIG_DST_PASSWORD RCLONE_CONFIG_DST_PASSWORD2
+                  rclone cryptdecode --reverse dst: pg-dumps | awk '{print $NF}' > /tmp/pg-dumps
+              env:
+                - name: B2_CRYPT_PASSPHRASE
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_PASSPHRASE } }
+                - name: B2_CRYPT_SALT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_CRYPT_SALT } }
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: config
+                  mountPath: /config/rclone
+          containers:
+            - name: expire
+              image: amazon/aws-cli:2.39.3@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              command: ["/bin/bash", "-euo", "pipefail", "-c"]
+              args:
+                - |
+                  export AWS_ACCESS_KEY_ID="$B2_KEY_ID" AWS_SECRET_ACCESS_KEY="$B2_APP_KEY"
+                  export AWS_DEFAULT_REGION=us-east-1 AWS_PAGER="" HOME="$WORK" LC_ALL=C
+                  # B2 refuses the checksums newer AWS clients add by default.
+                  export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+                  case "$B2_ENDPOINT" in http*) endpoint="$B2_ENDPOINT" ;; *) endpoint="https://$B2_ENDPOINT" ;; esac
+                  bucket="${B2_BUCKET%%/*}"
+                  tab="$(printf '\t')"
+                  cutoff="$(date -u -d "$KEEP_DAYS days ago" +%Y-%m-%dT%H:%M:%S)"
+                  dumps="$(cat "$WORK/pg-dumps")"
+                  [ -n "$dumps" ] || { echo "FATAL: the encrypted name of pg-dumps is empty" >&2; exit 1; }
+                  api() { aws s3api --endpoint-url "$endpoint" "$@"; }
+
+                  # <file with "key TAB version id" lines>
+                  delete() {
+                    [ -s "$1" ] || return 0
+                    rm -f "$WORK"/part.*
+                    split -l 500 "$1" "$WORK/part."
+                    for part in "$WORK"/part.*; do
+                      { printf '{"Quiet":true,"Objects":['
+                        sep=""
+                        while IFS="$tab" read -r key id; do
+                          printf '%s{"Key":"%s","VersionId":"%s"}' "$sep" "$key" "$id"; sep=,
+                        done < "$part"
+                        printf ']}'; } > "$WORK/delete.json"
+                      api delete-objects --bucket "$bucket" --delete "file://$WORK/delete.json" --output json > "$WORK/answer.json"
+                      if grep -q '"Errors"' "$WORK/answer.json"; then
+                        echo "FATAL: B2 refused to delete some versions" >&2
+                        head -c 600 "$WORK/answer.json" >&2
+                        exit 1
+                      fi
+                    done
+                  }
+
+                  for folder in cnpg/ "$dumps/"; do
+                    api list-object-versions --bucket "$bucket" --prefix "$folder" --output text \
+                      --query 'Versions[].[Key,LastModified,IsLatest,VersionId]' > "$WORK/versions"
+                    api list-object-versions --bucket "$bucket" --prefix "$folder" --output text \
+                      --query 'DeleteMarkers[].[Key,LastModified,IsLatest,VersionId]' > "$WORK/markers"
+                    # The client prints None for a page without any.
+                    { sed -e '/^None$/d' -e "s/\$/${tab}file/" "$WORK/versions"
+                      sed -e '/^None$/d' -e "s/\$/${tab}marker/" "$WORK/markers"; } \
+                      | sort -t "$tab" -k1,1 -k2,2r -k3,3r > "$WORK/all"
+                    # Both folders always hold live backups, so none means the listing is wrong.
+                    if ! grep -q "${tab}True${tab}.*${tab}file\$" "$WORK/all"; then
+                      echo "FATAL: no current file listed under $folder" >&2; exit 1
+                    fi
+                    if grep -q '["\\]' "$WORK/all"; then
+                      echo "FATAL: a name under $folder needs JSON escaping" >&2; exit 1
+                    fi
+
+                    # Newest first per key. An entry stopped being current when the one
+                    # above it was written.
+                    : > "$WORK/old-files"; : > "$WORK/old-markers"
+                    last="" replaced=""
+                    while IFS="$tab" read -r key date latest id kind; do
+                      if [ "$key" != "$last" ]; then
+                        last="$key"
+                        [ "$latest" = True ] || { echo "FATAL: the newest version listed of a file is not its current one" >&2; exit 1; }
+                        # A delete marker on top: it goes when it is old itself, and
+                        # everything under it was replaced even earlier.
+                        if [ "$kind" = marker ] && [[ "$date" < "$cutoff" ]]; then
+                          printf '%s\t%s\n' "$key" "$id" >> "$WORK/old-markers"
+                        fi
+                      elif [ "$latest" = False ] && [[ "$replaced" < "$cutoff" ]]; then
+                        printf '%s\t%s\n' "$key" "$id" >> "$WORK/old-${kind}s"
+                      fi
+                      replaced="$date"
+                    done < "$WORK/all"
+
+                    # Files first: a marker removed before the file under it would bring
+                    # the deleted file back.
+                    delete "$WORK/old-files"
+                    delete "$WORK/old-markers"
+                    echo "$folder: $(grep -c "${tab}True${tab}.*${tab}file\$" "$WORK/all") current files kept," \
+                      "$(wc -l < "$WORK/old-files") old versions and $(wc -l < "$WORK/old-markers") delete markers removed"
+                  done
+              env:
+                - name: KEEP_DAYS
+                  value: "3"
+                - name: WORK
+                  value: /tmp
+                - name: B2_KEY_ID
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_KEY_ID } }
+                - name: B2_APP_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_APP_KEY } }
+                - name: B2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_ENDPOINT } }
+                - name: B2_BUCKET
+                  valueFrom: { secretKeyRef: { name: offsite-backup-b2, key: B2_BUCKET } }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            - name: config
+              emptyDir: {}

@@ -60,7 +60,7 @@ spec:
 #     and the backup and the credential check read the S3 API (3900);
 #   - the apiserver, which policy sees after DNAT as the node addresses on 6443: garage-0 registers
 #     itself through Kubernetes discovery (the GarageNode resources in the chart's ClusterRole).
-# garage-0 holds every bucket, so it gets no route to the internet; only offsite-backup and offsite-cap-check do, below.
+# garage-0 holds every bucket, so it gets no route to the internet; only the three offsite-* jobs do, below.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -92,8 +92,8 @@ spec:
 ---
 # The nightly off-site backup (infrastructure/configs/backups/offsite-backup.yaml) syncs to Backblaze B2
 # and reads terraform state from Cloudflare R2, both over HTTPS at addresses neither publishes as stable,
-# so the rule scopes the port to the public internet, for that Job's pods and offsite-cap-check's (which
-# measures B2) only.
+# so the rule scopes the port to the public internet, for the pods of that Job, of offsite-cap-check
+# (measures B2) and of offsite-expire-deleted (deletes old versions in B2) only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -102,7 +102,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - { key: app, operator: In, values: [offsite-backup, offsite-cap-check] }
+      - { key: app, operator: In, values: [offsite-backup, offsite-cap-check, offsite-expire-deleted] }
   policyTypes:
     - Egress
   egress:
