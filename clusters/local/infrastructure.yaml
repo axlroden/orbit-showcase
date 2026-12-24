@@ -26,7 +26,7 @@ spec:
   path: ./clusters/local/storage
   wait: true
 ---
-# cert-manager, CloudNativePG operator and Traefik (NodePort).
+# cert-manager, CloudNativePG operator with its Barman Cloud plugin, and Traefik (NodePort).
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

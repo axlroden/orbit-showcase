@@ -629,18 +629,15 @@ data:
             # one cluster's fresh backup would have hidden every other's
             # staleness, and this annotation rendered "CNPG cluster  has no
             # backup in >36h" with the name blank.
-            # EXCLUDES zabbix-db (ticket, 2026-09-10): that cluster has no
-            # native backup by design - only the nightly logical dump, which
-            # writes no CNPG metric - so without the matcher its frozen
-            # timestamp would fire this forever. Re-adding barman to
-            # zabbix-db.yaml means removing the matcher here.
-            # EXCLUDES netbox-db for the same reason (nova ADR A1, 2026-11-02):
-            # dump-only (netbox-dump-offsite), never had barman, so its series
-            # is 0 or frozen once the cnpg scrape covers the netbox namespace.
-            # And keep-db (keep-dump-offsite), the same shape, and zammad-db,
-            # whose barman copy was dropped to save space under the B2 cap.
+            # The Barman Cloud plugin exports the metric, and only for a cluster
+            # that uses it. Every instance reports the ObjectStore's value, 0
+            # while the plugin has not read the backup catalog yet.
+            # EXCLUDES the dump-only clusters: zabbix-db (ticket, 2026-09-10),
+            # netbox-db (nova ADR A1, 2026-11-02), keep-db and zammad-db. They
+            # have no barman by design and export no series; giving one barman
+            # means removing it from the matcher here.
             # OffsiteBackupOverdue supervises the dumps instead.
-            expr: time() - max by (cluster) (cnpg_collector_last_available_backup_timestamp{cluster!~"zabbix-db|zammad-db|netbox-db|keep-db"}) > 129600
+            expr: time() - max by (cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster!~"zabbix-db|zammad-db|netbox-db|keep-db"}) > 129600
             for: 30m
             keep_firing_for: 30m  # a scrape gap while a pod moves must not resolve and re-fire it
             labels: { severity: critical }
@@ -671,12 +668,12 @@ data:
             #   ScrapeTargetEmpty          the exporter answers with 0 samples.
             #
             # None of the three can see a cluster that IS scraped, IS returning
-            # samples, and has simply stopped emitting THIS metric family. CNPG
-            # exports cnpg_collector_last_available_backup_timestamp only while
-            # the Cluster has a working `backup:` stanza, so deleting that
-            # stanza - or breaking the barman credential it names - stops the
-            # backups AND removes the only series that could report it, while
-            # every check above stays green. That is the failure this covers.
+            # samples, and has simply stopped emitting THIS metric family. The
+            # Barman Cloud plugin exports it, and only for a Cluster that names
+            # the plugin and an ObjectStore that exists, so deleting either
+            # stops the backups AND removes the only series that could report
+            # it, while every check above stays green. That is the failure this
+            # covers.
             #
             # SAME IDIOM AS ProbeTargetVanished, deliberately: the left side is
             # every cluster seen in the last 6h, the right side is the ones
@@ -701,12 +698,12 @@ data:
             # deliberate removal is loud once, a silent one is what this exists
             # to prevent.
             expr: |
-              count by (cluster) (last_over_time(cnpg_collector_last_available_backup_timestamp[6h]))
+              count by (cluster) (last_over_time(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp[6h]))
               unless
-              count by (cluster) (cnpg_collector_last_available_backup_timestamp)
+              count by (cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
             for: 30m
             labels: { severity: critical }
-            annotations: { summary: "CNPG cluster {{ $labels.cluster }} has STOPPED reporting a backup timestamp - CNPGBackupStale compares against that metric, so with no series it cannot fire and this database's backups are now UNSUPERVISED rather than healthy. Check the cnpg scrape target on 9187 and the Cluster's backup: stanza." }
+            annotations: { summary: "CNPG cluster {{ $labels.cluster }} has STOPPED reporting a backup timestamp - CNPGBackupStale compares against that metric, so with no series it cannot fire and this database's backups are now UNSUPERVISED rather than healthy. Check the cnpg scrape target on 9187, the Cluster's plugins: entry and its ObjectStore." }
           - alert: CNPGWALArchiveFailing
             # Fires FAST - before the 36h CNPGBackupStale rule. If WAL archiving
             # breaks, PITR recoverability is already lost even though the last

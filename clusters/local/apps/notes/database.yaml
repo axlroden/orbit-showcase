@@ -33,22 +33,37 @@ spec:
         - GRANT USAGE ON SCHEMA public TO web_anon
         - GRANT SELECT ON public.notes TO web_anon
         - GRANT web_anon TO app
-  backup:
-    retentionPolicy: "7d"
-    barmanObjectStore:
-      destinationPath: s3://cnpg-backups/demo-pg
-      endpointURL: http://s3.demo-s3.svc.cluster.local:7070
-      s3Credentials:
-        accessKeyId:
-          name: demo-pg-s3
-          key: ACCESS_KEY_ID
-        secretAccessKey:
-          name: demo-pg-s3
-          key: ACCESS_SECRET_KEY
-      wal:
-        compression: gzip
-      data:
-        compression: gzip
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: demo-pg
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: demo-pg
+  namespace: demo-db
+spec:
+  retentionPolicy: "7d"
+  configuration:
+    destinationPath: s3://cnpg-backups/demo-pg
+    endpointURL: http://s3.demo-s3.svc.cluster.local:7070
+    s3Credentials:
+      accessKeyId:
+        name: demo-pg-s3
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: demo-pg-s3
+        key: ACCESS_SECRET_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    resources:
+      requests: { cpu: 25m, memory: 128Mi }
+      limits: { memory: 512Mi }
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
@@ -62,4 +77,7 @@ spec:
   # The first backup runs at once, so a fresh demo proves the S3 path
   # instead of waiting for 03:00.
   immediate: true
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   backupOwnerReference: self

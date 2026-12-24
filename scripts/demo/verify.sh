@@ -51,6 +51,9 @@ metadata:
 spec:
   cluster:
     name: demo-pg
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
 EOT
 for _ in $(seq 1 60); do
   phase="$(K -n demo-db get backup "$backup" -o jsonpath='{.status.phase}')"

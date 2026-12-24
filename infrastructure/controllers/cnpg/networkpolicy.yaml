@@ -1,10 +1,12 @@
-# Default-deny ingress for cnpg-system. The only inbound flow is the kube-apiserver calling the operator's
-# admission/conversion webhook on :9443. The apiserver is hostNetwork, so it arrives from the node
-# addresses. Both node address families are carried, as scripts/check-networkpolicy-node-ips.sh requires;
-# a call to an operator pod on another node arrives from that node's flannel.1 /32. Losing this rule makes every
-# Cluster, Backup and ScheduledBackup write fail admission. The operator's own metrics are not scraped
-# (the cnpg job scrapes the database pods), so no monitoring allowance. Default-deny egress is the second
-# policy below.
+# Default-deny ingress for cnpg-system. Two inbound flows:
+#   - the kube-apiserver calling the operator's admission/conversion webhook on :9443. The apiserver is
+#     hostNetwork, so it arrives from the node addresses. Both node address families are carried, as
+#     scripts/check-networkpolicy-node-ips.sh requires; a call to an operator pod on another node arrives from
+#     that node's flannel.1 /32. Losing this rule makes every Cluster, Backup and ScheduledBackup write fail
+#     admission.
+#   - the operator calling the Barman Cloud plugin on :9090. Losing it stops the operator from managing nova-db.
+# The operator's own metrics are not scraped (the cnpg job scrapes the database pods), so no monitoring
+# allowance. Default-deny egress is the second policy below.
 # Enforced by kube-router (the unpublished netpol-enforcement-runbook.md).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -26,13 +28,21 @@ spec:
       ports:
         - protocol: TCP
           port: 9443
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - protocol: TCP
+          port: 9090
 ---
-# The operator needs two outbound flows and nothing else:
+# The operator needs four outbound flows and nothing else (the plugin only the first):
 #   - the apiserver, which policy sees after DNAT as the node addresses on 6443;
 #   - the instance manager of every database pod on 8000 (status, pg_controldata, backup, partial WAL
 #     archive and the in-place manager upgrade), dialled by pod IP. That covers every namespace so that a
 #     new database is reachable the day it lands; the database namespaces admit the operator in turn.
-# It resolves no name: the apiserver comes from KUBERNETES_SERVICE_HOST and instances by IP, so no DNS rule.
+#   - the Barman Cloud plugin on 9090;
+#   - CoreDNS, to resolve the plugin's Service, the one name it looks up.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -56,3 +66,19 @@ spec:
               cnpg.io/podRole: instance
       ports:
         - { protocol: TCP, port: 8000 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: plugin-barman-cloud
+      ports:
+        - { protocol: TCP, port: 9090 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }

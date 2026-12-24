@@ -5,20 +5,20 @@ metadata:
     namespace: monitoring
 type: Opaque
 stringData:
-    GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ENC[AES256_GCM,data:Goo8OKDeho7Otn87ZpcBWbXEj6p3DM3O8q+5yR9yBM7X0Sva,iv:oBjrbSkYDUgCJovxxZaPvDztbdkiz5aL4V7B0zxBfrI=,tag:Hg5Lcmke2rCuU2oUUeQAgg==,type:str]
-    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ENC[AES256_GCM,data:d8XNKgA0Nzef5n0En/jnmIXH6jd/5rtdGwe/kEcKKogBoqzlGZxj3w==,iv:FRih6TVgn8SaLGzZkb3Ux/XzYyZKbZqCVM32fV4piNU=,tag:LqMG7HYkYWef6LmOsUCmfg==,type:str]
+    GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ENC[AES256_GCM,data:d5gTdjCvp+/4RcTvk8FAM57uCxwot+lvmWLlBiyYEHXSYtq/,iv:xbCvihBQ91QnVlLo6fVa0ht1trF4KyKqcgvpwvmNXaU=,tag:2Z5moczXik1MJofpv+f34A==,type:str]
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ENC[AES256_GCM,data:/xDbTDf+tAHAfSNrQpWNumIVGVE0Xhbjv878As9owo6Y1sp7L5i5QQ==,iv:BnIhzAYXuFehwgB9Y4P0vynHjLlLAE1P4Ir3hKGXcZA=,tag:ToK/WnzZmgmfF6d5M/tRow==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBRcTNOOFpiaStENW5tdkIw
-            QjZ0cXpQZDN0RHYrUG1uMGNiMUUrUkplYVRNCnFUQmNacFhwOTJ4Yk1xdlp4b0o2
-            VEhiRUtxOVp1c3BEdWtJVGRNRVl0ZzAKLS0tIEwwOFY4RU52MUNLTEd0dS9QcnJ2
-            WWRnZkZsTHNXSW9BRHJQa0RNVUlmUncKmRV6njwvTmi6eQbGzdcf13Zekew62qwl
-            CfDb+3cIdl71g/+Vba1uSKlwsnB4xmP+va/u5Z5GW/qfU8sgSWVXcQ==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBJNzlobEx4NFA1Qi8wc0Y0
+            SkNsRUM1TUloVFlkRWtTTGFjcTNQck8xM2lBCk9Rb2JFbm9LRTh4SE90ODF2bFVk
+            cFZDRlc1MS8ySjJzeXFrYWJsSmR4d0EKLS0tIDZXVVZXRTJPMEVneEN1NlpaS1hQ
+            OEh6SFVrRFZGbjBEMFdJeGpORW1aRG8KfcMGithIKcv1XqN2Z4ep5SeYBRcABkEB
+            D5LaIRwjr2iFvSPmr0eviJftkeGbXfxMXO/GJ+MxhUa1ciAUVA6eTg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-24T00:29:27Z"
-    mac: ENC[AES256_GCM,data:3/WuBr7N4y61/FKABjUf+DsBQ758IRqg7bPiqJ8ndQhLpOJ4Y27CK/9IpI0SgawzjUyx4t8gFrNGrGCwTtDxi5amkyC9Q/4qtkzVt7HkWuvEn4mZf4AlaaeHyhfARVp5S/zGwoFxh6lsyFBPl1CAvvZAxoKNdXFJE5iOfnA4KfQ=,iv:0GsQ6Y8IpevyZFgDywxp7q8FCO5An+zA+UbXwkPBnNg=,tag:ewSPXWjRG2tpWyygU51OvQ==,type:str]
+    lastmodified: "2026-12-24T00:35:56Z"
+    mac: ENC[AES256_GCM,data:MMkpOv7l6mrZXgfkoDrLe/jPTMp2oupEQrkjAe2qenBb6kUg+I2lMwP0wX8l0v0Wu4oBEPfMDHN7gc9klVF7t1PZHFGXWKgHr/QP09pH3YnK8ppVV4SUgtkB3HW3J4lduqeYnSnMywZED6gNNnOgB1GyUFVaI8zb7WoUYnuLI88=,iv:n3u2kn7uE/G2ryeLibhKQGcgn8dKv4x7/ZdkaI4LVa0=,tag:7mWQNyzIE5+0cXtmEJ3rqw==,type:str]
     version: 3.13.3

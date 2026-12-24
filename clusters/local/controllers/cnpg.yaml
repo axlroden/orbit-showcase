@@ -16,3 +16,23 @@ spec:
     resources:
       requests: { cpu: 10m, memory: 64Mi }
       limits: { memory: 256Mi }
+---
+# Barman Cloud plugin: the database's WAL archive and base backups.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: plugin-barman-cloud
+  namespace: cnpg-system
+spec:
+  dependsOn:
+    - name: cert-manager # issues the plugin's mTLS certificates
+      namespace: cert-manager
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: plugin-barman-cloud
+    namespace: flux-system
+  values:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 256Mi }

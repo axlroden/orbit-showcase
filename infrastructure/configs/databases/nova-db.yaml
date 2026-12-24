@@ -102,42 +102,67 @@ spec:
     requests:
       cpu: 100m
       memory: 256Mi
-  # B2 validates the SigV4 region; boto's default us-east-1 fails HeadBucket.
-  env:
-    - name: AWS_DEFAULT_REGION
-      value: eu-central-003
-  # Continuous WAL + nightly base backups go to Backblaze B2 (nova-db-backup.yaml,
-  # secret offsite-backup-b2). pg-dump-offsite adds bounded logical dumps.
-  backup:
-    # 21 days keeps the B2 account under its free 10 GB (the unpublished disaster-recovery.md,
-    # "Lifecycle rules").
-    retentionPolicy: "21d"
-    # This barman store holds a complete copy of the DB including credential columns,
-    # so it was moved off Garage (readable through its S3 API from the cluster
-    # network); see the unpublished backup-encryption-garage.md. Scope: this comment covers where
-    # BARMAN writes. Any new path to Garage needs its own client-side encryption
-    # (Garage has no SSE-S3), as nova-dump-garage-stopgap.yaml now does via rclone
-    # crypt.
-    # Residual: B2 holds the SSE key and the bucket-scoped B2 credential is also in
-    # the cluster, so any holder of it reads these backups in plaintext. pg-dump-offsite's
-    # rclone-crypt tree on the same bucket stays ciphertext. A dedicated bucket and
-    # key is the end state; then destinationPath is a one-line change.
-    # AES256 is a real SSE-S3 setting on B2 (Garage silently ignored it).
-    barmanObjectStore:
-      # Shared bucket: plaintext prefix beside pg-dump-offsite's rclone-crypt tree,
-      # which does not disturb its restore path.
-      destinationPath: s3://maintainer-nova-backups/cnpg/nova-db
-      endpointURL: https://s3.eu-central-003.backblazeb2.com
-      s3Credentials:
-        accessKeyId:
-          name: offsite-backup-b2
-          key: B2_KEY_ID
-        secretAccessKey:
-          name: offsite-backup-b2
-          key: B2_APP_KEY
-      wal:
-        compression: gzip
-        encryption: AES256
-      data:
-        compression: gzip
-        encryption: AES256
+  # Continuous WAL + nightly base backups (../backups/nova-db-backup.yaml) through the
+  # Barman Cloud plugin. pg-dump-offsite adds bounded logical dumps.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: nova-db
+---
+# Where nova-db's WAL and base backups go: Backblaze B2 (secret offsite-backup-b2).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: nova-db
+  namespace: nova
+spec:
+  # 21 days keeps the B2 account under its free 10 GB (the unpublished disaster-recovery.md,
+  # "Lifecycle rules").
+  retentionPolicy: "21d"
+  # This barman store holds a complete copy of the DB including credential columns,
+  # so it was moved off Garage (readable through its S3 API from the cluster
+  # network); see the unpublished backup-encryption-garage.md. Scope: this comment covers where
+  # BARMAN writes. Any new path to Garage needs its own client-side encryption
+  # (Garage has no SSE-S3), as nova-dump-garage-stopgap.yaml now does via rclone
+  # crypt.
+  # Residual: B2 holds the SSE key and the bucket-scoped B2 credential is also in
+  # the cluster, so any holder of it reads these backups in plaintext. pg-dump-offsite's
+  # rclone-crypt tree on the same bucket stays ciphertext. A dedicated bucket and
+  # key is the end state; then destinationPath is a one-line change.
+  # AES256 is a real SSE-S3 setting on B2 (Garage silently ignored it).
+  configuration:
+    # Shared bucket: plaintext prefix beside pg-dump-offsite's rclone-crypt tree,
+    # which does not disturb its restore path.
+    destinationPath: s3://maintainer-nova-backups/cnpg/nova-db
+    endpointURL: https://s3.eu-central-003.backblazeb2.com
+    s3Credentials:
+      accessKeyId:
+        name: offsite-backup-b2
+        key: B2_KEY_ID
+      secretAccessKey:
+        name: offsite-backup-b2
+        key: B2_APP_KEY
+    wal:
+      compression: gzip
+      encryption: AES256
+    data:
+      compression: gzip
+      encryption: AES256
+  instanceSidecarConfiguration:
+    # Once a day. Each run reads the whole catalog, one B2 call or more per base backup,
+    # so the default of 30 minutes could use up the account's free daily calls.
+    retentionPolicyIntervalSeconds: 86400
+    env:
+      # B2 validates the SigV4 region; boto's default us-east-1 fails HeadBucket.
+      - name: AWS_DEFAULT_REGION
+        value: eu-central-003
+      # Newer boto adds checksum headers to every upload, which B2 has refused.
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi

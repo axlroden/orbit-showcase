@@ -48,7 +48,7 @@ and the same chart versions. Only the parts that cannot run on a laptop differ.
 | Flux source | `GitRepository` over SSH | `OCIRepository` fed from your working tree (`make demo-sync`) |
 | Certificates | Let's Encrypt, DNS01 through Cloudflare | `ClusterIssuer demo-selfsigned` |
 | Ingress | Traefik DaemonSet, hostNetwork, behind a load balancer | Traefik Deployment on NodePorts 30080/30443, published on `127.0.0.1:8080/8443` |
-| PostgreSQL | CloudNativePG, 2-3 instances, backups to B2 | CloudNativePG, 1 instance, backups to in-cluster S3 |
+| PostgreSQL | CloudNativePG, 2-3 instances, backups to B2 (Barman Cloud plugin) | CloudNativePG, 1 instance, backups to in-cluster S3 (same plugin) |
 | Object storage | Garage, Backblaze B2 | [versitygw](https://github.com/versity/versitygw) on a volume |
 | Monitoring | VictoriaMetrics, vmalert, Alertmanager, Grafana, Loki, exporters | VictoriaMetrics, kube-state-metrics, Grafana |
 | Secrets | SOPS, age keys held by the operator | SOPS, a published demo age key |

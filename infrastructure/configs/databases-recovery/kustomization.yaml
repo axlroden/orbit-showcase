@@ -36,25 +36,13 @@ patches:
         path: /spec/externalClusters
         value:
           - name: nova-db
-            barmanObjectStore:
-              serverName: nova-db
-              destinationPath: s3://maintainer-nova-backups/cnpg/nova-db
-              endpointURL: https://s3.eu-central-003.backblazeb2.com
-              s3Credentials:
-                accessKeyId:
-                  name: offsite-backup-b2
-                  key: B2_KEY_ID
-                secretAccessKey:
-                  name: offsite-backup-b2
-                  key: B2_APP_KEY
-              wal:
-                compression: gzip
-                encryption: AES256
-              data:
-                compression: gzip
-                encryption: AES256
+            plugin:
+              name: barman-cloud.cloudnative-pg.io
+              parameters:
+                barmanObjectName: nova-db
+                serverName: nova-db
       - op: add
-        path: /spec/backup/barmanObjectStore/serverName
+        path: /spec/plugins/0/parameters/serverName
         value: nova-db-r1
   - target:
       group: postgresql.cnpg.io

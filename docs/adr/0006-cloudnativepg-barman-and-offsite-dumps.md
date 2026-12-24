@@ -22,7 +22,8 @@ encrypting nothing.
 ## Decision
 
 - Run Postgres with CloudNativePG, one cluster per application boundary.
-- Archive the main database with barman: a nightly base backup plus continuous
+- Archive the main database with barman, through CloudNativePG's Barman Cloud plugin
+  (the operator's own barman support ends with 1.31): a nightly base backup plus continuous
   WAL to an off-site object store, 21-day retention, so recovery works to any
   second in that window. (30 days until December 2026; shortened to stay inside
   the store's free storage.)

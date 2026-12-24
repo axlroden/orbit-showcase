@@ -1,0 +1,53 @@
+# Barman Cloud plugin: WAL archiving, base backups and recovery for the clusters that
+# name it in spec.plugins (nova-db). It must run in the operator's namespace.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: plugin-barman-cloud
+  namespace: cnpg-system
+spec:
+  serviceAccountName: helm-reconciler
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: plugin-barman-cloud
+  # The chart probes 8081 without declaring the port.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: plugin-barman-cloud
+            patch: |
+              - op: add
+                path: /spec/template/spec/containers/0/ports/-
+                value: { name: health, containerPort: 8081, protocol: TCP }
+  values:
+    # The chart's appVersion, which the sidecar image follows. renovate.json groups
+    # the two.
+    image:
+      registry: ghcr.io
+      repository: cloudnative-pg/plugin-barman-cloud
+      tag: v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+    # While no plugin pod answers, the operator does not reconcile nova-db, a failover
+    # included. So two on different nodes, off a dead node in 30s, like the operator.
+    replicaCount: 2
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: plugin-barman-cloud
+                  app.kubernetes.io/instance: plugin-barman-cloud
+    tolerations:
+      - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi

@@ -56,6 +56,14 @@
       "groupName": "actions-runner-controller charts"
     },
     {
+      "description": "The Barman Cloud plugin's chart and its pinned image are one version: the sidecar in nova-db's pods follows the chart. A merge restarts nova-db's pods",
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/charts/plugin-barman-cloud",
+        "ghcr.io/cloudnative-pg/plugin-barman-cloud"
+      ],
+      "groupName": "barman cloud plugin"
+    },
+    {
       "description": "Talos and Kubernetes versions are upgrades of the nodes, not of a manifest: a merge here changes nothing until `topf upgrade` / `talosctl upgrade-k8s` is run (talos/README.md)",
       "matchFileNames": [
         "talos/topf.yaml"
