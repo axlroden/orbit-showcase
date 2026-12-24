@@ -23,7 +23,7 @@ metadata:
     # supervises the dump.
     backup.example.com/offsite: keep/keep-dump-offsite
 spec:
-  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11
   # Two instances on separate nodes. local-path pins each PV to its node, so the
   # replica tolerates the runner taint where present, to schedule on m92/umb.
   instances: 2
