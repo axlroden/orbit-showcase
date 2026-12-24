@@ -23,9 +23,11 @@ metadata:
     # reclaimPolicy:Delete, so pruning the Cluster would delete the data.
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  # Pinned, not the operator default: nova's ci.yml and its runner hook template
-  # (postgres uid) must match this tag.
-  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  # Pinned, not the operator default: nova's ci.yml should test on this release,
+  # and its runner hook template on this image's postgres uid (26). Unlike 17.4,
+  # this image has no docker entrypoint, so as a CI service it needs its own start
+  # command.
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11
   instances: 3
   # See controllers/scheduling/priorityclasses.yaml.
   priorityClassName: orbit-critical
