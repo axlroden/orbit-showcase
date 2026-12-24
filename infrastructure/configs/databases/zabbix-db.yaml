@@ -32,7 +32,7 @@ metadata:
     # Same guard as nova-db.
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11
   # Primary plus one replica; not orbit-critical data.
   instances: 2
   # Same fallback as nova-db.yaml: the replica's PV lives on node-3, so if
