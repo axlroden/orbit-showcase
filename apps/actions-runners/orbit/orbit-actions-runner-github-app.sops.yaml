@@ -5,21 +5,21 @@ metadata:
     namespace: actions-runners-orbit
 type: Opaque
 stringData:
-    github_app_id: ENC[AES256_GCM,data:8oIgiJ90AQkdfumJjsvi1cDA,iv:GLX5BXMcqV6XjbO6+yyrQaS7qKWa2B8BCDCoOjXnJ7Y=,tag:6zHK2wh2sGRbduDAZ7Eh4w==,type:str]
-    github_app_installation_id: ENC[AES256_GCM,data:Wvj38sXfMzqJL/e3chP40Advn8rKkIT3r7NuLRC8GQ==,iv:Y7UlgmYIUrYd7Pdws7wlf/IbWkoYapmxfZ/UFkzzXDI=,tag:KtD/0gLcpF+HO/+TZqFKUA==,type:str]
-    github_app_private_key: ENC[AES256_GCM,data:U0JH1C5l863g9qo2ERwutDCXiHsaj4kDEmuC,iv:jWxoxI/8cz+rFBRC1P2wZKKIjHwPD6oThpzmKn6mvAk=,tag:SnOhGr8aW6nduPceuk1u8w==,type:str]
+    github_app_id: ENC[AES256_GCM,data:aX9Sly9Mcw8Z2avHLa3bPI+e,iv:WREj+Wm7WBDRcns00vGx/Ba/hUiny/gaHTDOKyXlHBg=,tag:OcCeNE4hQBSyB/0+DQ8Peg==,type:str]
+    github_app_installation_id: ENC[AES256_GCM,data:6s9spWmaUF7H3YYhx9C9YgTVYKXQGp+qAs+aCJtPwA==,iv:u+eiPo9e0uJf0B70H2G29RL4fiMVqt97CBZybpls7aU=,tag:6UsiGNaFNCo+YKZ0CVn+XQ==,type:str]
+    github_app_private_key: ENC[AES256_GCM,data:B9/NDWwr7e8nRxTuYqH0174AfnqR2OvFo4Ip,iv:UDbV9zLdMwiImeCziR720sOSn8KbpwGVqiva4Xl8JnU=,tag:bIpYB1lSjLlbND98emdKTw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSA2RG1kdFdFZksxOHdZc2xh
-            YXFpSHZFMVA1LzlycW9OSUtzejRpODEvU2lRCjRFdHRMOXNta056OGRaMUpHdDNS
-            d2JmcThiTGFwZDdNS2tBd0E0eW9oY0UKLS0tIHZTYWFSeUZ0ZlBpNzRqa1NLczE0
-            cUhTTXZGM0x2UmYrdzBndTVtcXo1YWsKzn6mVi7dcHeJJz8CWTYIhPBXlRFhOY8O
-            cLuvp7C24QIipn912VOaBQSOcfDKwjPNBc6SGgfQd81DX0/DHDIKjg==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAweWxYNGpoRm4weXl5c3BI
+            elpEYy9HZ1VSS3hMQ2Zwb1QzMHN5VkxxRkQ4ClBGZVIrTnA5WVVGVk92OUlWSkEv
+            TWZMcVRHK004KzJiWE5QSDZrVnJWWkkKLS0tIDUrd0ZVVmxJd1RMV3dHVngvWFV3
+            T2NyZ0pJZldaK2JFRjJBUit6bFM0T2cK2I2Ao/jrGljFTaL58EMXIEziuPa0PYN9
+            xkkKFGWoM0cNIjiLFmFbR7Xir4qw/fGJehpXKHa4MWq1qs+QTCbKdQ==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-24T09:05:02Z"
-    mac: ENC[AES256_GCM,data:U399u92H/1+eAGlNxzAyHMyzg2Vsw9icSuld2/xUMVc7bYd1KewmLIC3Ps9Y4ZmcvoY8eLihkTPWbbVGhYFpNpAqYpb4YNAKlLIBClWglGEV345LqsoObvr2aCWQy7M2Vj7Fn2wycHGp8eBWzJyJh+P/7lvaYBIJ0PKcKqhz5KM=,iv:aP65X8zQXgFHOb9ECs7ZiJhAeFFw1UJtKuQVBC60AFA=,tag:yg7ZYbBq4Hx9yGDIwjFVJA==,type:str]
+    lastmodified: "2026-12-27T12:10:49Z"
+    mac: ENC[AES256_GCM,data:fFmVtlXhB8K1H0bK8yo/25al6iXIF5RBA4/rD6g3Mgac7aMe5XIQyhHewPkc35v6tnYAAA8mYxhcWqIahD+Pyz8oDWsVJcFX4zbl1bTAZn+N8YsIASYCvFcVbm9iFRT7CIYZmI+ePg57fmUu4vDBxnhC2XqXEsXXlNoZyhovxvk=,iv:Si5IwR5yPhyyzWVvby1I4SnertYOEC66cfCo7VQ0YoI=,tag:RZPjmSFQCMYruYGnl6BxEg==,type:str]
     version: 3.13.3
