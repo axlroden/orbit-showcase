@@ -17,6 +17,12 @@ spec:
       rules:
         folder: /rules/fake
     loki:
+      # Below 3.7.9 a search that reaches its line limit can lose lines from the middle, with no warning: grafana/loki
+      # #20453 (fixed in 3.7.0, never in 3.6) and #24663 (fixed in 3.7.9). The chart's own tag is 3.6.11 in 7.5.0 to
+      # 7.8.0, whatever its appVersion says. repository repeats the chart's, because Renovate tracks only the pair.
+      image:
+        repository: grafana/loki
+        tag: 3.7.11
       auth_enabled: false
       # Ruler rules are local (git-reviewed, unit-tested), not S3: SingleBinary has
       # no replicas to shard across. directory /rules + sidecar folder /rules/fake
