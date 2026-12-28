@@ -184,8 +184,8 @@ data:
             labels: { severity: critical }
             annotations: { summary: "promtail on {{ $labels.node }} has delivered no log line to Loki for 30m - logs of every pod on that node are missing, and alerts that read them are blind" }
           - alert: PromtailDroppingLogs
-            # Lines promtail gave up on after its retries. It retries one batch for about 8.5 minutes before it
-            # drops it, so a 10m window stays above 0 for as long as Loki refuses or is down. 15m, because a
+            # Lines Loki refused for good (HTTP 4xx). promtail retries everything else for ever (promtail.yaml,
+            # backoff_config), so a Loki that is down fires PromtailNotShipping, not this. 15m, because a
             # rebooted node re-reads old files and Loki rightly refuses lines over 24h old for a minute or two.
             expr: sum by (node, reason) (increase(promtail_dropped_entries_total[10m])) > 0
             for: 15m

@@ -57,7 +57,7 @@ spec:
       # (expired data looks like a clean fleet). Does not recover already-expired data.
       # One tenant: cluster pods, gateways and syslog senders share every limit here. max_global_streams_per_user
       # is Loki's default, 5000; LokiDiscardingLogs (vmalert.yaml) fires when a limit is hit. Before raising one,
-      # read sum(loki_ingester_memory_streams): each stream costs memory in the 768Mi below.
+      # read sum(loki_ingester_memory_streams): each stream costs memory in the 1280Mi below.
       limits_config:
         retention_period: 336h
         ingestion_rate_mb: 4
@@ -65,6 +65,12 @@ spec:
         max_query_series: 500
         reject_old_samples: true
         reject_old_samples_max_age: 24h
+        # Refuses, before it runs, a query that would load more than this at once. Loki reads a sum, count, min or max
+        # over any range 15 minutes at a time and answers it. It cannot cut up a week of count_over_time({..} | json
+        # [7d]) with nothing around it, or of a quantile: one held every line's labels at once and killed Loki.
+        # max_query_series does not help, it counts only once the labels are in memory. Four queries run at a time, and
+        # the memory below holds four at this limit: raise the two together.
+        max_querier_bytes_read: 50MB
       compactor:
         retention_enabled: true
         delete_request_store: s3
@@ -74,6 +80,11 @@ spec:
         enabled: true
         storageClass: local-path
         size: 5Gi
+      extraEnv:
+        # Without it Go lets the heap double before it collects, whatever the memory limit below: a week-long query over
+        # one app killed Loki on 2026-12-28. The rest of the limit is memory Go does not count.
+        - name: GOMEMLIMIT
+          value: 1050MiB
       extraEnvFrom:
         - secretRef:
             name: loki-s3
@@ -82,7 +93,7 @@ spec:
           cpu: 50m
           memory: 256Mi
         limits:
-          memory: 768Mi
+          memory: 1280Mi
     read: {replicas: 0}
     write: {replicas: 0}
     backend: {replicas: 0}

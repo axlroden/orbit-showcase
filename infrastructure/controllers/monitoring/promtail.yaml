@@ -9,10 +9,32 @@ spec:
   chartRef:
     kind: OCIRepository
     name: promtail
+  # promtail saves its place in a file when it reads a line, not when Loki accepts it, so a promtail killed while it
+  # waits for Loki loses the batch in its hands (up to 1 MiB). Everything below that touches a stop or a retry exists
+  # to avoid that kill. dependsOn: one commit that changes both releases must not restart promtail while Loki is down.
+  dependsOn:
+    - name: loki
+  # Not a chart value. On SIGTERM promtail delivers what it holds before it exits, and a Loki restart takes about a
+  # minute; at the default 30s the kubelet kills it first.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: DaemonSet
+              name: promtail
+            patch: |
+              - op: add
+                path: /spec/template/spec/terminationGracePeriodSeconds
+                value: 120
   values:
     config:
       clients:
         - url: http://loki.monitoring.svc:3100/loki/api/v1/push
+          # 0 retries for ever: the default gives up after about 8.5 minutes and drops the batch. While promtail waits,
+          # unread lines stay in the pods' log files. A line Loki refuses (HTTP 4xx except 429) is still dropped.
+          backoff_config:
+            max_period: 30s
+            max_retries: 0
       snippets:
         # Replaces the chart default (`- cri: {}`), so cri is restated. ZITADEL logs a
         # `missing translation` warning carrying the whole email template args, the one-time invite or
@@ -23,18 +45,35 @@ spec:
               selector: '{namespace="zitadel"} |= "missing translation"'
               action: drop
     # GOMEMLIMIT keeps GC working before the cgroup edge: at the old 128Mi limit promtail stopped
-    # discovering new pod logs (silent loss) before being OOMKilled. Liveness restarts a wedged process.
+    # discovering new pod logs (silent loss) before being OOMKilled.
     extraEnv:
       - name: GOMEMLIMIT
         value: 460MiB
+    # /ready hangs in two cases that need opposite answers, because it takes the lock promtail holds while it opens and
+    # closes pod logs. Loki stalls and a pod ends: promtail waits for Loki, recovers by itself, and a kill loses lines.
+    # promtail deadlocks: it still delivers the files it has open but sees no new pod until it is restarted. Only the
+    # second one delivers lines meanwhile, so only that fails the probe. 20 x 15s because a slow Loki, which accepts a
+    # batch now and then, looks like the second case for a minute or two. The image has bash but no curl.
     livenessProbe:
-      httpGet:
-        path: /ready
-        port: http-metrics
+      exec:
+        command:
+          - bash
+          - -c
+          - |
+            seen=/run/promtail/liveness-sent
+            get() { timeout "$1" bash -c 'exec 3<>/dev/tcp/127.0.0.1/3101 && printf "GET $0 HTTP/1.0\r\n\r\n" >&3 && cat <&3' "$2"; }
+            get 3 /ready | grep -q '^HTTP/' && exit 0
+            sent=$(get 5 /metrics | awk '/^promtail_sent_entries_total/ { n += $2; found = 1 } END { if (found) printf "%.0f", n }')
+            [ -n "$sent" ] || { echo "neither /ready nor /metrics answers"; exit 1; }
+            last=$(cat "$seen" 2>/dev/null)
+            echo "$sent" > "$seen"
+            [ "$sent" -gt "${last:-$sent}" ] || exit 0
+            echo "/ready hangs while lines are delivered: promtail no longer sees new pods"
+            exit 1
       initialDelaySeconds: 15
       periodSeconds: 15
-      timeoutSeconds: 3
-      failureThreshold: 6
+      timeoutSeconds: 10
+      failureThreshold: 20
     # actions-runner is a fallback that keeps the DaemonSet on all nodes: no node carries the taint
     # since 2026-11-01 (the unpublished zero-downtime-upgrade-plan.md section 9.4). Setting
     # `tolerations` REPLACES the chart defaults, so the control-plane entries are restated.
