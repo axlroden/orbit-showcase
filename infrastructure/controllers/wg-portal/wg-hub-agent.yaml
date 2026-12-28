@@ -141,6 +141,9 @@ spec:
         - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       containers:
         - name: agent
+          # build-3824, nova master 31fd31c4: the staff wall opens 6443 and 50000 only on the hub address, whatever public
+          # address client_allowed holds (nova#1277); hub 2 ran it first. Rollback: pin build-3657 back with its digest
+          # (sha256:8f1b91ab...); the wall is rewritten on every pass, so no table needs deleting.
           # build-3657, nova master 3232161f: the last staff device leaves the hub on the next pass (nova#1204); hub 2
           # ran it first. Rollback: pin build-3586 back with its digest (sha256:516f70d9...); the revoked device then
           # stays on the hub until the fix is back.
@@ -159,7 +162,7 @@ spec:
           # wg-hub-agent-image workflow output. Rollback of the wall: pin
           # build-2793 back AND `nft delete table ip wghub_staff_wg1` on the hub
           # node (the table outlives the pod on purpose).
-          image: ghcr.io/example-org/wg-hub-agent:build-3657@sha256:8f1b91ab46f56db59d44d3c3aa30de33d189a2ca45a16bb9acca637548d7069d
+          image: ghcr.io/example-org/wg-hub-agent:build-3824@sha256:942d27a96ff22b8cdd9c55c8e1aa5e3160fb2fc8cc5f48e6d57ff6d0f780de56
           # --enforce-hubs=1,101: ENFORCE wg0 (hub id 1, since ticket window 1) and wg1, the staff hub (id 101, window 2,
           # runbook step 4d). Merge it with wg-portal still running for wg1: the first pass must plan ZERO (wg1 holds 3 peers,
           # the kernel and nova-db agree). Anything else: revert this line and follow the Rollback section.
@@ -343,7 +346,7 @@ spec:
         - { operator: Exists }
       containers:
         - name: agent
-          image: ghcr.io/example-org/wg-hub-agent:build-3657@sha256:8f1b91ab46f56db59d44d3c3aa30de33d189a2ca45a16bb9acca637548d7069d
+          image: ghcr.io/example-org/wg-hub-agent:build-3824@sha256:942d27a96ff22b8cdd9c55c8e1aa5e3160fb2fc8cc5f48e6d57ff6d0f780de56
           # --mode is NOT set: observe is the default and must stay so until O3.
           args:
             - --role=node
