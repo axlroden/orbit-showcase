@@ -38,6 +38,9 @@ spec:
             - --redirect-url=https://grafana.example.com/oauth2/callback
             - --http-address=0.0.0.0:4180
             - --upstream=http://grafana.monitoring.svc:80
+            # The default is 30s. Above the 300s Grafana gives a log search (grafana.yaml), so that one that takes
+            # too long shows Grafana's message and not this proxy's error page.
+            - --upstream-timeout=330s
             - --email-domain=*
             - --scope=openid email profile urn:zitadel:iam:org:project:id:381301187208544458:aud
             - --cookie-secure=true

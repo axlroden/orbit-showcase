@@ -61,6 +61,11 @@ spec:
             uid: loki
             type: loki
             url: http://loki.monitoring.svc:3100
+            jsonData:
+              # Seconds; the default is 30. On 2026-12-28 Loki took 65 to 87 for a text search over all pods for a busy
+              # CI day, and Explore asks for the graph above the lines at the same time. Loki itself gives up at 300,
+              # the chart's query_timeout. grafana-proxy has to wait longer than this.
+              timeout: 300
     sidecar:
       dashboards:
         enabled: true

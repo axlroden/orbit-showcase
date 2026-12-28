@@ -118,7 +118,7 @@ spec:
                   # inside one attempt here. Every other exit returns at once,
                   # so an HTTP error under -f still names its status. curl's
                   # own --retry still covers DNS failures and 408/429/5xx
-                  # answers, and --retry-max-time 20 is under --max-time 30, so
+                  # answers, and --retry-max-time 20 is under every --max-time, so
                   # a request that times out is not repeated. Ten attempts 2s
                   # apart give up after about 18s.
                   connect_retry() { # connect_retry <command...>
@@ -184,6 +184,11 @@ spec:
                   # look identical downstream, and the empty one is the
                   # reassuring reading - that is the failure mode this check
                   # exists to remove, so it must not have it itself.
+                  #
+                  # X-Loki-Actor-Path gives this check a queue of its own, and
+                  # --max-time 90 the time its 24h query needs beside a long
+                  # search: see gateway-contact-stale.yaml.
+                  #
                   # ONE "now" for every query in the run. The counts are instant
                   # queries and the newest-outcome read is a range query a few
                   # seconds later; with Loki's own clock on each, a box whose last
@@ -197,7 +202,7 @@ spec:
                       */query) set -- "$@" --data-urlencode "time=$NOW" ;;
                       */query_range) set -- "$@" --data-urlencode "end=$NOW" ;;
                     esac
-                    out=$(connect_retry curl -sS --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    out=$(connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -H "X-Loki-Actor-Path: meridian-fleet-stuck-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
                       || fail "Loki request to $path failed"
                     echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"

@@ -121,8 +121,8 @@ spec:
                   # Every other exit returns at once, so an HTTP error under -f
                   # still names its status. curl's own --retry still covers DNS
                   # failures and 408/429/5xx answers, and --retry-max-time 20
-                  # is under --max-time 30, so a request that times out is not
-                  # repeated. Ten attempts 2s apart give up after about 18s,
+                  # is under every --max-time, so a request that times out is
+                  # not repeated. Ten attempts 2s apart give up after about 18s,
                   # inside activeDeadlineSeconds with room for the Loki calls.
                   connect_retry() { # connect_retry <command...>
                     conn_try=1
@@ -247,9 +247,21 @@ spec:
                   # than an empty result. Empty and broken look identical
                   # downstream and empty is the reassuring reading - the exact
                   # failure this check exists to remove, so it must not have it.
+                  #
+                  # X-Loki-Actor-Path GIVES THIS CHECK A QUEUE OF ITS OWN. Loki
+                  # works on two parts of queries at a time, in the order they
+                  # were asked, and takes turns between callers only when they
+                  # name themselves in this header. On 2026-12-28 a small query
+                  # without it waited 55s behind a text search over all pods for
+                  # a busy day. In a local Loki as slow as that one, the two
+                  # queries Grafana sends for such a search kept this check past
+                  # activeDeadlineSeconds without the header. With it, the 24h
+                  # query below, about a hundred parts, still took up to 37s:
+                  # hence --max-time 90, which fits the deadline even after 18s
+                  # of refused connections.
                   loki() { # loki <path> <query> [extra args...]
                     path=$1; q=$2; shift 2
-                    out=$(connect_retry curl -sS --max-time 30 --retry 10 --retry-delay 2 --retry-max-time 20 -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    out=$(connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -H "X-Loki-Actor-Path: gateway-contact-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
                       || fail "Loki request to $path failed"
                     echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"
