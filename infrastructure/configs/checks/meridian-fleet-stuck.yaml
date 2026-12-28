@@ -189,6 +189,11 @@ spec:
                   # --max-time 90 the time its 24h query needs beside a long
                   # search: see gateway-contact-stale.yaml.
                   #
+                  # loki LEAVES THE ANSWER IN $answer AND PRINTS NOTHING, so that
+                  # it is called as a plain command. In `$(loki ...)` or
+                  # `loki ... | jq`, fail would end only that subshell, and the run
+                  # would go on and judge a box by an empty answer.
+                  #
                   # ONE "now" for every query in the run. The counts are instant
                   # queries and the newest-outcome read is a range query a few
                   # seconds later; with Loki's own clock on each, a box whose last
@@ -196,17 +201,16 @@ spec:
                   # from `latest`, and the run FATALed with "raise LATEST_LIMIT"
                   # instead of naming the box.
                   NOW=$(date +%s)
-                  loki() { # loki <path> <query> [extra args...]
+                  loki() { # loki <path> <query> [extra args...] -> $answer
                     path=$1; q=$2; shift 2
                     case "$path" in
                       */query) set -- "$@" --data-urlencode "time=$NOW" ;;
                       */query_range) set -- "$@" --data-urlencode "end=$NOW" ;;
                     esac
-                    out=$(connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -H "X-Loki-Actor-Path: meridian-fleet-stuck-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
-                      || fail "Loki request to $path failed"
-                    echo "$out" | jq -e '.status == "success"' >/dev/null 2>&1 \
-                      || fail "Loki returned a non-success answer for $path: $(echo "$out" | head -c 300)"
-                    echo "$out"
+                    answer=$(connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -H "X-Loki-Actor-Path: meridian-fleet-stuck-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                      || fail "Loki request to $path failed, so this run judges no box. The query: $q"
+                    echo "$answer" | jq -e '.status == "success"' >/dev/null 2>&1 \
+                      || fail "Loki returned a non-success answer for $path, so this run judges no box. The query: $q - the answer: $(echo "$answer" | head -c 300)"
                   }
 
                   #
@@ -240,8 +244,9 @@ spec:
                   # by a broken instrument rather than by a broken fleet.
                   scalar() { jq -r '.data.result[0].value[1] // "0"'; }
 
-                  seen=$(loki /loki/api/v1/query \
-                           "sum(count_over_time({job=\"meridian\"} [$WINDOW]))" | scalar)
+                  loki /loki/api/v1/query \
+                    "sum(count_over_time({job=\"meridian\"} [$WINDOW]))"
+                  seen=$(echo "$answer" | scalar)
 
                   # WHAT TOTAL SILENCE DOES AND DOES NOT PROVE. Until ticket
                   # this branch asserted the silence WAS an instrument outage -
@@ -276,8 +281,9 @@ spec:
                   # half and leaves the meridian-only half open, and the message
                   # below says which of the two remains rather than picking one.
                   if ! awk -v n="$seen" 'BEGIN { exit !(n + 0 > 0) }'; then
-                    cotenant=$(loki /loki/api/v1/query \
-                                 "sum(count_over_time({job=~\"unifi|mikrotik\"} [$WINDOW]))" | scalar)
+                    loki /loki/api/v1/query \
+                      "sum(count_over_time({job=~\"unifi|mikrotik\"} [$WINDOW]))"
+                    cotenant=$(echo "$answer" | scalar)
                     if awk -v n="$cotenant" 'BEGIN { exit !(n + 0 > 0) }'; then
                       fail "no meridian box logged anything at all in the last $WINDOW, but the syslog fleet did ($cotenant line(s) on job=unifi|mikrotik) - so the tunnel and Loki are both carrying fleet logs, and this silence is NOT a whole-instrument outage. Two causes remain and this check cannot separate them: either every meridian box is down or dark, or the meridian-only leg is broken - on-box Alloy (meridian repo modules/logship.nix) or the loki.fleet traefik ingress. gateway-contact-check separates them: it measures the boxes' traffic to nova over a path that shares nothing with Loki, so if it reports the boxes IN CONTACT they are alive and the log leg is at fault"
                     fi
@@ -368,13 +374,14 @@ spec:
                   # (its early lines keep the count non-zero) but does read from
                   # an undercounted, possibly stale set. The NOTE names that
                   # explicitly rather than leaving it to be inferred.
-                  unlabelled=$(loki /loki/api/v1/query \
-                                 "sum(count_over_time({job=\"meridian\", nas=\"\"} [$WINDOW]))" | scalar)
+                  loki /loki/api/v1/query \
+                    "sum(count_over_time({job=\"meridian\", nas=\"\"} [$WINDOW]))"
+                  unlabelled=$(echo "$answer" | scalar)
 
                   counts() { # counts <line filter> -> "nas<TAB>count" lines
                     loki /loki/api/v1/query \
-                      "sum by (nas) (count_over_time({job=\"meridian\"} |= \"$1\" [$WINDOW]))" \
-                      | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
+                      "sum by (nas) (count_over_time({job=\"meridian\"} |= \"$1\" [$WINDOW]))"
+                    echo "$answer" | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
                   }
 
                   counts 'meridian-autoupdate.service: Failed with result'    > "$SCRATCH/failed"
@@ -403,8 +410,8 @@ spec:
                   # preceding 7d, so the vocabulary was intact.
                   live() { # live -> "nas<TAB>lines" for every box, no filter
                     loki /loki/api/v1/query \
-                      "sum by (nas) (count_over_time({job=\"meridian\"} [$WINDOW]))" \
-                      | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
+                      "sum by (nas) (count_over_time({job=\"meridian\"} [$WINDOW]))"
+                    echo "$answer" | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
                   }
                   live > "$SCRATCH/live"
 
@@ -440,8 +447,8 @@ spec:
                   # separate.
                   baseline() { # baseline -> "nas<TAB>lines" over BASELINE_WINDOW
                     loki /loki/api/v1/query \
-                      "sum by (nas) (count_over_time({job=\"meridian\"} [$BASELINE_WINDOW]))" \
-                      | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
+                      "sum by (nas) (count_over_time({job=\"meridian\"} [$BASELINE_WINDOW]))"
+                    echo "$answer" | jq -r '.data.result[]? | "\(.metric.nas // "<no-nas>")\t\(.value[1])"'
                   }
                   baseline > "$SCRATCH/baseline"
 
@@ -521,8 +528,8 @@ spec:
                       "{job=\"meridian\"} |~ \"meridian-autoupdate.service: (Failed with result|Deactivated successfully)\"" \
                       --data-urlencode "since=$WINDOW" \
                       --data-urlencode "limit=$LATEST_LIMIT" \
-                      --data-urlencode "direction=backward" \
-                      | jq -r '
+                      --data-urlencode "direction=backward"
+                    echo "$answer" | jq -r '
                           [ .data.result[]? | (.stream.nas // "<no-nas>") as $h | .values[] | {h:$h, ts:.[0], line:.[1]} ]
                           | group_by(.h)
                           | map(sort_by([(.ts | length), .ts]) | last)
