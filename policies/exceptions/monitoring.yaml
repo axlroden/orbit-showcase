@@ -7,7 +7,7 @@ metadata:
   namespace: kyverno
   annotations:
     orbit.io/reason: node-exporter reads the node's own network, /proc, /sys and root filesystem, and
-      promtail reads the node's pod logs under /var/log/pods; neither can see the node from inside a pod
+      Fluent Bit reads the node's pod logs under /var/log/pods; neither can see the node from inside a pod
       network.
 spec:
   policyRefs:

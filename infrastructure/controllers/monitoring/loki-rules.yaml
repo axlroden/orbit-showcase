@@ -18,11 +18,11 @@ data:
             # nothing is written to it, so this one lives here; it also proves ingestion, query, rule evaluation
             # and delivery to Alertmanager end to end.
             #
-            # {namespace=~".+"}, not {job=~".+"}: only promtail sets `namespace`. Gateways (job meridian) and
+            # {namespace=~".+"}, not {job=~".+"}: only Fluent Bit sets `namespace`. Gateways (job meridian) and
             # gateway-syslog (mikrotik, unifi) push to Loki themselves, and one live box would keep a rule over
             # every job quiet while nova's, RADIUS's and the portal's logs are all missing.
             #
-            # What it cannot see: one node of several (PromtailNotShipping in vmalert.yaml), a silent gateway
+            # What it cannot see: one node of several (FluentBitNotShipping in vmalert.yaml), a silent gateway
             # (the meridian-fleet-stuck check), and Loki itself down, because the ruler is down with it
             # (ScrapeTargetDown).
             #
@@ -33,7 +33,7 @@ data:
             labels:
               severity: critical
             annotations:
-              summary: "Loki has received no log line from any cluster pod for 30 minutes while it answers - promtail or the path to Loki is dead, and every alert and check that reads those logs is blind"
+              summary: "Loki has received no log line from any cluster pod for 30 minutes while it answers - Fluent Bit or the path to Loki is dead, and every alert and check that reads those logs is blind"
 
           - alert: DnsfilterSourceSkipped
             # Both listbuilder containers build: the init container at pod start, the sidecar after.

@@ -62,6 +62,11 @@ spec:
         retention_period: 336h
         ingestion_rate_mb: 4
         ingestion_burst_size_mb: 8
+        # Fluent Bit (fluent-bit.yaml) sends the newest lines first after an outage. Without this Loki refuses, for good,
+        # every line more than an hour behind the newest one of its stream, so an outage over an hour would lose lines.
+        # With it, a line older than 40 minutes goes to a stream of its own hour, marked with a __time_shard__ label.
+        shard_streams:
+          time_sharding_enabled: true
         max_query_series: 500
         reject_old_samples: true
         reject_old_samples_max_age: 24h

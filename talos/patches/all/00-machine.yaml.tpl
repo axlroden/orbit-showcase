@@ -60,7 +60,7 @@ taints:
 # Workload isolation stays OFF, as on the running 1.13 nodes. The 1.14 base
 # turns it on; that moves containerd, the kubelet and all pods into a new PID
 # and mount namespace and breaks hostPID and host-mount workloads
-# (node-exporter, kube-router, promtail, wg-hub-agent). Turning it on is its
+# (node-exporter, kube-router, fluent-bit, wg-hub-agent). Turning it on is its
 # own change.
 apiVersion: v1alpha1
 kind: SecurityProfileConfig

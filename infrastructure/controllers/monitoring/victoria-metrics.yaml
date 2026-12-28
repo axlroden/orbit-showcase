@@ -164,25 +164,26 @@ spec:
             - job_name: loki
               static_configs:
                 - targets: ["loki.monitoring.svc:3100"]
-            # promtail, one target per node (PromtailNotShipping, PromtailDroppingLogs). Only the two series the
-            # rules read: the others carry one series per log file.
-            - job_name: promtail
+            # Fluent Bit, one target per node (FluentBitNotShipping, FluentBitDroppingLogs). Only the two series the
+            # rules read.
+            - job_name: fluent-bit
+              metrics_path: /api/v2/metrics/prometheus
               kubernetes_sd_configs:
                 - role: pod
                   namespaces:
                     names: [monitoring]
               relabel_configs:
                 - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
-                  regex: promtail
+                  regex: fluent-bit
                   action: keep
                 - source_labels: [__meta_kubernetes_pod_container_port_number]
-                  regex: "3101"
+                  regex: "2020"
                   action: keep
                 - source_labels: [__meta_kubernetes_pod_node_name]
                   target_label: node
               metric_relabel_configs:
                 - source_labels: [__name__]
-                  regex: promtail_(sent|dropped)_entries_total
+                  regex: fluentbit_output_(proc|dropped)_records_total
                   action: keep
             - job_name: grafana
               static_configs:

@@ -18,8 +18,8 @@ holds an instance role, and no account that may hold a `kubernetes` role, belong
 v4.20.0 has no `Footer` text in `en`, so rendering an invite, password-reset or password-change mail
 logged `missing translation` with the whole template args map, **the one-time `Code` included**.
 A Job (`message-texts-job.yaml`) writes a footer for every message type as an instance
-custom text (admin API `PUT /admin/v1/text/message/<type>/en`), and promtail drops the line as a
-second layer (`infrastructure/controllers/monitoring/promtail.yaml`). The Job is the only editor of the `en` message
+custom text (admin API `PUT /admin/v1/text/message/<type>/en`), and Fluent Bit drops the line as a
+second layer (`infrastructure/controllers/monitoring/fluent-bit.yaml`). The Job is the only editor of the `en` message
 texts: every run writes default text plus footer, so a console edit is overwritten. SMS texts have
 no footer and are not set. `de` custom texts (from setup) have an empty footer: not live while the
 instance default is `en`, but the first language to add here if German is ever enabled. Any new

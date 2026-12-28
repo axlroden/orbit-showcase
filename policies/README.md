@@ -39,7 +39,7 @@ every Flux entrypoint plus every HelmRelease rendered with `helm template`.
 
 [`exceptions/`](exceptions) holds one `PolicyException` per namespace. Each one
 names the policies it waives and carries its reason in the `orbit.io/reason`
-annotation: kube-router (CNI) in `kube-system`, node-exporter and promtail in
+annotation: kube-router (CNI) in `kube-system`, node-exporter and Fluent Bit in
 `monitoring`, the ingress DaemonSet in `traefik`, the WireGuard hub in
 `wg-portal`, UniFi OS in `unifi-os`, the privileged docker-in-docker sidecar of the
 two `actions-runners-*-docker` pools, and the hostPath helper pods the local-path

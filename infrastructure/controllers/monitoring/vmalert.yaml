@@ -114,7 +114,7 @@ data:
             # instrument lives: an unready monitoring DaemonSet is not a
             # service outage, it is the observability going partially blind,
             # and both states have page-worthy consequences but different
-            # owners. node-exporter and promtail are the members today.
+            # owners. node-exporter and fluent-bit are the members today.
             #
             # 15m, same reasoning as PodNotReady: a Flux-driven rolling
             # update legitimately makes ready < desired for a couple of
@@ -125,10 +125,10 @@ data:
             for: 15m
             labels: { severity: warning }
             annotations: { summary: "monitoring/{{ $labels.daemonset }} has {{ $value }} ready of DESIRED for 15m - the monitoring workload is degraded, and anything this DaemonSet instruments is partly blind" }
-          - alert: PromtailDesiredBelowNodeCount
+          - alert: FluentBitDesiredBelowNodeCount
             # The rule this whole incident is named for. the
             # actions-runner taint landed on 2 of 3 nodes on 2026-08-14, and
-            # promtail's DESIRED quietly became 1 while the cluster had 3
+            # DESIRED of promtail, the log shipper then, quietly became 1 while the cluster had 3
             # nodes. For 19 days: two thirds of every pod's logs never
             # reached Loki, gateway-contact-check and
             # zabbix-declaration-stale-check read that hole as FATAL silence,
@@ -142,12 +142,12 @@ data:
             # `count(kube_node_info)` (measured 2026-09-02: 3 series, one per
             # node). A hardcoded 3 goes quiet the day the fleet grows.
             #
-            # WHY PROMTAIL ONLY, AND NOT EVERY DaemonSet IN THE CLUSTER.
+            # WHY FLUENT BIT ONLY, AND NOT EVERY DaemonSet IN THE CLUSTER.
             # A generic "desired < nodes" rule false-fires on any DaemonSet
             # legitimately scoped to a subset of nodes (node selectors,
             # per-role taints a workload is built around). Each such DS would
             # need its own exemption and the rule becomes a maintained list.
-            # Promtail is the one workload whose contract is "logs from every
+            # Fluent Bit is the one workload whose contract is "logs from every
             # node, no exceptions" - same reasoning that keeps
             # MeridianCacheNotBuilding scoped to one CronJob: generalise when
             # a second workload earns the contract, not before. traefik
@@ -171,26 +171,27 @@ data:
             # coverage's job (ScrapeTargetDown), not this rule's; but if this
             # rule is ever quiet while a check is FATAL about missing logs,
             # look at kube-state-metrics first.
-            expr: kube_daemonset_status_desired_number_scheduled{namespace="monitoring",daemonset="promtail"} < scalar(count(kube_node_info))
+            expr: kube_daemonset_status_desired_number_scheduled{namespace="monitoring",daemonset="fluent-bit"} < scalar(count(kube_node_info))
             for: 5m
             labels: { severity: critical }
-            annotations: { summary: "promtail DESIRED={{ $value }} is below the node count - a taint or affinity change is excluding nodes from log shipping, and every Loki-backed check is partly blind (shape)" }
-          - alert: PromtailNotShipping
+            annotations: { summary: "fluent-bit DESIRED={{ $value }} is below the node count - a taint or affinity change is excluding nodes from log shipping, and every Loki-backed check is partly blind (shape)" }
+          - alert: FluentBitNotShipping
             # The pod is up and Ready but nothing it reads reaches Loki. Per node, which is what ClusterLogsMissing
             # (loki-rules.yaml) cannot say: one dead shipper there is hidden by the other two. Every node runs
             # system pods that log inside 30m.
-            expr: sum by (node) (increase(promtail_sent_entries_total[30m])) == 0
+            expr: sum by (node) (increase(fluentbit_output_proc_records_total[30m])) == 0
             for: 10m
             labels: { severity: critical }
-            annotations: { summary: "promtail on {{ $labels.node }} has delivered no log line to Loki for 30m - logs of every pod on that node are missing, and alerts that read them are blind" }
-          - alert: PromtailDroppingLogs
-            # Lines Loki refused for good (HTTP 4xx). promtail retries everything else for ever (promtail.yaml,
-            # backoff_config), so a Loki that is down fires PromtailNotShipping, not this. 15m, because a
-            # rebooted node re-reads old files and Loki rightly refuses lines over 24h old for a minute or two.
-            expr: sum by (node, reason) (increase(promtail_dropped_entries_total[10m])) > 0
+            annotations: { summary: "fluent-bit on {{ $labels.node }} has delivered no log line to Loki for 30m - logs of every pod on that node are missing, and alerts that read them are blind" }
+          - alert: FluentBitDroppingLogs
+            # Lines Loki refused for good (HTTP 400), or the oldest ones because Loki was down until the disk space
+            # Fluent Bit may use was full (fluent-bit.yaml, storage.total_limit_size). It retries everything else for
+            # ever, so a Loki that is down fires FluentBitNotShipping first. 15m, because a Loki back after more than a
+            # day refuses the lines over 24h old for a few minutes.
+            expr: sum by (node) (increase(fluentbit_output_dropped_records_total[10m])) > 0
             for: 15m
             labels: { severity: warning }
-            annotations: { summary: "promtail on {{ $labels.node }} keeps dropping log lines ({{ $labels.reason }}) - they are lost, not delayed" }
+            annotations: { summary: "fluent-bit on {{ $labels.node }} keeps dropping log lines - they are lost, not delayed" }
           - alert: LokiDiscardingLogs
             # Loki is at one of its limits (loki.yaml limits_config). Cluster pods, gateways and syslog senders share
             # one tenant, so the sender that reached the limit is not the only one refused. Only the limit reasons:

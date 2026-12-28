@@ -2,7 +2,7 @@
 
 Single-node VictoriaMetrics + vmalert + Alertmanager + Grafana in namespace
 `monitoring` (under `infrastructure/controllers/monitoring/`, not `apps/`),
-ingesting metrics from the box fleet. Logs go through Loki/promtail in the same
+ingesting metrics from the box fleet. Logs go through Loki and Fluent Bit in the same
 directory.
 
 ## Components
@@ -22,7 +22,7 @@ directory.
 meridian boxes ── node_exporter (loopback) ── Alloy remote_write ──► https://vmetrics.fleet/api/v1/write (Traefik :443 hostPort on WG hub)
 MikroTik boxes ── RouterOS API :8728 ◄── mktxp (in-cluster) ──► /metrics :49090 ──► VM scrape
 nova           ── /metrics :8080 per pod ◄── VM scrape (jobs "nova" for nova-api, "nova-radius" for the RADIUS pods)
-cluster/k8s    ── cadvisor/kubelet/kube-state/traefik/promtail/garage/cnpg/blackbox ── VM embedded scrape
+cluster/k8s    ── cadvisor/kubelet/kube-state/traefik/fluent-bit/garage/cnpg/blackbox ── VM embedded scrape
 alerting path  ── alertmanager :9093 + vmalert :8880 ── VM scrape
 VictoriaMetrics (:8428) ──► vmalert ──► Alertmanager;  Grafana reads VM
 ```
