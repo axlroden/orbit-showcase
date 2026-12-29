@@ -37,6 +37,13 @@ spec:
       frontend_worker:
         query_frontend_grpc_client:
           max_recv_msg_size: 33554432 # 32 MiB
+      # Without this a restart loses lines: grafana/loki #25118, open in 3.7.11. Loki forgets a quiet stream once it has
+      # stored its lines, and counts the next ones from 1 again. At a start before the next checkpoint is complete, up to
+      # ten minutes later, it takes them for lines it already has. Storing everything at the stop needs Garage up, so a
+      # node drain stops Loki first (the unpublished nodes.md). A crash or an out-of-memory kill can still lose lines.
+      ingester:
+        wal:
+          flush_on_shutdown: true
       # Ruler rules are local (git-reviewed, unit-tested), not S3: SingleBinary has
       # no replicas to shard across. directory /rules + sidecar folder /rules/fake
       # is load-bearing: Loki reads <directory>/<tenant>/ (auth_enabled false ->
