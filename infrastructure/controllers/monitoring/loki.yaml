@@ -24,6 +24,19 @@ spec:
         repository: grafana/loki
         tag: 3.7.11
       auth_enabled: false
+      # Loki cuts a search into pieces, and the answer to each travels inside Loki as one gRPC message. Loki refuses an
+      # answer with an error only from max_recv_msg_size below, but the server drops any over its own limit. An answer
+      # between the two is lost and the search hangs until query_timeout, as with the defaults, 100 MiB and 4 MiB. So
+      # keep the server's limit the higher one; the extra 1 MiB is for what travels with the answer. At 32 MiB, eight
+      # searches at once for 76 MiB of text each stayed within the memory limit below.
+      server:
+        grpc_server_max_recv_msg_size: 34603008 # 33 MiB
+        # Recent lines leave the ingester 128 to a message, so up to 32 MiB at the 256KB a line may have. Over this limit
+        # the search fails, but only after about 17 seconds of retries.
+        grpc_server_max_send_msg_size: 34603008
+      frontend_worker:
+        query_frontend_grpc_client:
+          max_recv_msg_size: 33554432 # 32 MiB
       # Ruler rules are local (git-reviewed, unit-tested), not S3: SingleBinary has
       # no replicas to shard across. directory /rules + sidecar folder /rules/fake
       # is load-bearing: Loki reads <directory>/<tenant>/ (auth_enabled false ->
