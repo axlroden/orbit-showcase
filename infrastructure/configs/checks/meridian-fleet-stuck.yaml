@@ -193,6 +193,9 @@ spec:
                   # it is called as a plain command. In `$(loki ...)` or
                   # `loki ... | jq`, fail would end only that subshell, and the run
                   # would go on and judge a box by an empty answer.
+                  # The answer goes through a file so that an error curl retried
+                  # past is not left in front of the result: see
+                  # gateway-contact-stale.yaml.
                   #
                   # ONE "now" for every query in the run. The counts are instant
                   # queries and the newest-outcome read is a range query a few
@@ -207,8 +210,9 @@ spec:
                       */query) set -- "$@" --data-urlencode "time=$NOW" ;;
                       */query_range) set -- "$@" --data-urlencode "end=$NOW" ;;
                     esac
-                    answer=$(connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -H "X-Loki-Actor-Path: meridian-fleet-stuck-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -o "$SCRATCH/answer" -H "X-Loki-Actor-Path: meridian-fleet-stuck-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@" \
                       || fail "Loki request to $path failed, so this run judges no box. The query: $q"
+                    answer=$(cat "$SCRATCH/answer")
                     echo "$answer" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path, so this run judges no box. The query: $q - the answer: $(echo "$answer" | head -c 300)"
                   }

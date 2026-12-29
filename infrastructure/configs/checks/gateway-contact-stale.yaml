@@ -264,10 +264,19 @@ spec:
                   # it is called as a plain command. In `$(loki ...)` or
                   # `loki ... | jq`, fail would end only that subshell, and the run
                   # would go on and judge a gateway by an empty answer.
+                  #
+                  # THE ANSWER GOES THROUGH A FILE because curl prints the body
+                  # of every attempt. On stdout, an error that --retry got past
+                  # stays in front of the result, jq cannot read the two
+                  # together, and the run fails although Loki answered. curl
+                  # empties a file before it tries again. -f would drop the
+                  # error too, but also when it lasts, and then the FATAL could
+                  # not say what Loki answered.
                   loki() { # loki <path> <query> [extra args...] -> $answer
                     path=$1; q=$2; shift 2
-                    answer=$(connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -H "X-Loki-Actor-Path: gateway-contact-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@") \
+                    connect_retry curl -sS --max-time 90 --retry 10 --retry-delay 2 --retry-max-time 20 -o "$SCRATCH/answer" -H "X-Loki-Actor-Path: gateway-contact-check" -G "$LOKI$path" --data-urlencode "query=$q" "$@" \
                       || fail "Loki request to $path failed, so this run judges no gateway. The query: $q"
+                    answer=$(cat "$SCRATCH/answer")
                     echo "$answer" | jq -e '.status == "success"' >/dev/null 2>&1 \
                       || fail "Loki returned a non-success answer for $path, so this run judges no gateway. The query: $q - the answer: $(echo "$answer" | head -c 300)"
                   }
