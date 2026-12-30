@@ -1257,18 +1257,30 @@ data:
             # re-enrolled by hand. 30 days is the warning window; Apple's own
             # grace after expiry is about 30 days.
             #
+            # scep_ca (the device-identity authority) is the exception, on both
+            # counts. It cannot be renewed: it is REPLACED by a new authority,
+            # and devices only pick that up when they next check in - some Apple
+            # TVs sit unplugged for a season, so 30 days is too late. It warns
+            # 365 days ahead. scep_ca_previous (the retiring authority, kept so a
+            # move nobody finished still shows) stays on 30 days.
+            #
             # Bounded below at zero so this does not also fire once the
             # credential has actually expired. `< 0` is a strict subset of
             # `< 30d`, so before this bound an expired credential raised BOTH
             # this warning and the critical below - and the two say different
             # things about what to do. One alert per state.
             # min without (instance, pod): every nova-api replica exports it, one alert per credential.
-            expr: (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) < 30 * 24 * 3600
-                  and (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) >= 0
+            expr: |
+              (
+                (min without (instance, pod) (nova_mdm_credential_expiry_seconds{credential="scep_ca"}) - time()) < 365 * 24 * 3600
+                or
+                (min without (instance, pod) (nova_mdm_credential_expiry_seconds{credential!="scep_ca"}) - time()) < 30 * 24 * 3600
+              )
+              and (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) >= 0
             for: 1h
             labels: { severity: warning }
             annotations:
-              summary: "Apple MDM credential {{ $labels.credential }} expires in under 30 days - RENEW, do not re-issue"
+              summary: '{{ if eq $labels.credential "scep_ca" }}Apple MDM credential scep_ca (the device-identity authority) expires within a year - it is REPLACED by a new authority, not renewed; start the move now (nova's unpublished README-apple-mdm.md, Renewals){{ else }}Apple MDM credential {{ $labels.credential }} expires in under 30 days - RENEW, do not re-issue{{ end }}'
           - alert: AppleMDMCredentialExpired
             expr: (min without (instance, pod) (nova_mdm_credential_expiry_seconds) - time()) < 0
             for: 1h
