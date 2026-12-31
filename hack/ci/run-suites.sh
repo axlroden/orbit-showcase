@@ -133,6 +133,10 @@ else
     while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n 2>/dev/null || true; done
     i=$((i + 1))
     (
+      # bash 5.3 runs a background job's commands with Ctrl-C ignored (5.1 and
+      # 5.2 do not), and a shell started that way cannot trap it: a suite that
+      # restores files on Ctrl-C would carry on editing them instead.
+      trap - INT QUIT
       t0=$SECONDS
       eval "$cmd" >"$work/$i.log" 2>&1
       echo $? >"$work/$i.rc"
