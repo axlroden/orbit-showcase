@@ -10,6 +10,8 @@
 #     log push to Loki (3100), alerts.example.com to Alertmanager (9093) and grafana.example.com to grafana-proxy
 #     (4180). Both families are carried, as the unpublished check-networkpolicy-node-ips.sh requires; Traefik on another
 #     node arrives from its flannel.1 /32.
+#   - the API server's service proxy, hostNetwork too, so the same addresses: the ops collector reads vmalert (8880)
+#     and VictoriaMetrics (8428) through it (rbac's unpublished ops-collector.yaml).
 #   - Flux's notification-controller posting to Alertmanager (clusters/prod/notifications.yaml).
 #   - gateway syslog on 5514 and 5515, UDP and TCP, open to any source: gateway-syslog binds them on the wg0 hub
 #     address only, and senders include routed site LANs, which are not enumerable here.
@@ -60,6 +62,8 @@ spec:
       ports:
         - protocol: TCP
           port: 8428
+        - protocol: TCP
+          port: 8880
         - protocol: TCP
           port: 3100
         - protocol: TCP
