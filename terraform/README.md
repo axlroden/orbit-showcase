@@ -60,6 +60,16 @@ private repository, so a repository secret is readable by any workflow on any
 branch; the age key there would expose every secret in this repo, these four
 expose only what the plan needs. Never source them from a Example vault.
 
+### No plan on `bug-agent/` branches
+
+A pull request whose branch name starts with `bug-agent/` gets no plan: the
+plan runs the pull request's own code with the four keys above, so the job is
+skipped and the run says so. To get a plan, a person moves the change to a
+branch of their own and opens the pull request from there. The rule holds
+because the identity bug-agent pushes with cannot change workflow files.
+`demo.yml`'s pull request comment job, the only other job that gives a pull
+request's code a write permission, skips the same branches.
+
 ### Running it by hand (break-glass)
 
 Still possible and still locked against CI (`use_lockfile`; CI waits up to ten

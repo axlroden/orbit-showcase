@@ -5,20 +5,20 @@ metadata:
     namespace: garage
 type: Opaque
 stringData:
-    key-id: ENC[AES256_GCM,data:A0s+MmKUlaNTR5A=,iv:vJkc2mDnoUzUPaHI4sPUGmZfOjj9aUMa8FjHC4obAT0=,tag:RaN+4HDXBfSeEafzBW1PiQ==,type:str]
-    secret-key: ENC[AES256_GCM,data:bHOUVZ8s0HjWg0sWIA8P,iv:Ijh/SHRlLxsNY9wrZq2FyWNHAf9bB6iKiR5p+NgxSqg=,tag:psE+IhmWjFbaU20D4O9t8g==,type:str]
+    key-id: ENC[AES256_GCM,data:J7nci4w7Y8Jznl0=,iv:qYyu4jjsVuhyksbAGfi/foXqwX7PHG1uiLAgdMJiMh4=,tag:XIJRYqdXvPapwJeOG/lC4Q==,type:str]
+    secret-key: ENC[AES256_GCM,data:YEEvPvlVfnBQpMKbWutJ,iv:iTEVeV1clXFqsXYr7VYtuZOKQZKEkVLqWI2IYqX66Bo=,tag:7SZrO3PtiJQP+o1Dx87nEw==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB1dlFhdFQ0SDY3a3FEYWhz
-            WDNHM3UySWdhNGhIOHN2dzJuYVFmY0QwQlRZCkt5ZVBLQUV2dFk2WFMrWHU3bnFU
-            Q2dyUXJjZ3EyTU5hcnp0bjVuOGkrbm8KLS0tIE9FNWdLZkpLQ2tOLytEYlppL293
-            S2dwNlBLSXFqQVA1TVk1a2JpRkZOTFEKjHWOsgrpt2qQeo+z1kQzJnHe39oZM0jn
-            4vRMvkslV1iiPlsFQFrEeD72hPXsW70U/pyKThB14c3VTuqstLm0Aw==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAwcUg4alZVNjZzMWI0czFJ
+            eTJyOWdVZ1JoSTdJd240eFRJTUNCVDFZakM0Ci9Ec2NhMXRYbS8yVm5uUUs5LzFp
+            YmVqZ2NlY1hKb29uT0NabWJhZ2dnZDgKLS0tIGdjWWRkaWJuVmJVOTNyaVZRK0Ri
+            Y3RORlRXRG9WRXZ4VnpYNmVmek1HMDAKF2IUmgNI7GvWpRiBNQl0Hb1AWNiAxNNb
+            BW0vEPQef1uS3S9CtuO4HQh3mK9+n77OQG0Jwnkjl6arA2jlFiKPLg==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2027-01-01T20:16:24Z"
-    mac: ENC[AES256_GCM,data:qpo1L9ECadq3RO9TYZo8BfCAmi5iA3YJR5uByOQACPNQpj5cHjhdGkQsOq6MAo6LOXwW3pAQyDFagpWP+aaraNfbMJ0YcIMQVYHDBAMJfNr4eJwCSQIIfCuJ9RFjVTaarLEHEBjQy7IYxNDsQff5Ji3z8JxpMJ5ySofsZEb9G8I=,iv:FbtiCV5M7h69qs6nG8Lnelq/zS2NH2nlekLpCYtRYmY=,tag:uPVYYZPGagO2v6eTji3snA==,type:str]
+    lastmodified: "2027-01-02T00:21:54Z"
+    mac: ENC[AES256_GCM,data:RqUHWLPija2fNxmhT9ize2/aR3TlPo+VsYlYz6VtUeGjG+X9Tw9njENnzN0cgJH7dmQ/ivHQ/TcCltdGHkBY0MG2EkH8Hrb61y8+9G4zkTxb+3BDMMDbbpg2VbYWb0cNqbCPATyhcO80HHibN7mLFzgclVZs6HtM4F+jS/a0hoM=,iv:kyid/2NfLGWPofya/4ItHxOxHzsImm6VJS/FQ0UgFW8=,tag:wqZPiXUXieaDh7Bp/wbUkA==,type:str]
     version: 3.13.3

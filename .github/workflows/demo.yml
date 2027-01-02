@@ -78,7 +78,8 @@ jobs:
 
   diff:
     name: rendered-manifest diff
-    if: github.event_name == 'pull_request'
+    # bug-agent/ branches run their own scripts here, so they never hold a write permission (see terraform.yml).
+    if: github.event_name == 'pull_request' && !startsWith(github.event.pull_request.head.ref, 'bug-agent/')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
