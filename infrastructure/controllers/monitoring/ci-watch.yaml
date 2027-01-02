@@ -185,7 +185,6 @@ data:
     # repo). Must equal the ImagePolicies in clusters/prod/image-automation.yaml
     # (tests/ci/ci-watch, ORB-CIW-19).
     IMAGES = {
-        "almanac": ("almanac-site", "almanac"),
         "beacon": ("beacon", "beacon"),
         "comet": ("comet", "comet"),
         "liftoff": ("liftoff", "liftoff"),

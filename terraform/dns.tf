@@ -162,13 +162,6 @@ locals {
     demo_portal = "demo-portal"
 
     flux-webhook = "flux-webhook" # Flux webhook receiver (CI pings for instant image scans)
-
-    # almanac reporting portal. Moved off the home Proxmox host, which is its
-    # own single point of failure - almanac.example.org points at the home WAN and
-    # went down with that box on 2026-08-23. The old name is deliberately left
-    # alone here: it is in example.org, a different zone this terraform does not
-    # manage, and retiring it is a separate decision.
-    almanac = "almanac"
   }
 }
 

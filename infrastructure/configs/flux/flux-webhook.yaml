@@ -26,9 +26,6 @@ spec:
       name: comet
     - apiVersion: image.toolkit.fluxcd.io/v1
       kind: ImageRepository
-      name: almanac
-    - apiVersion: image.toolkit.fluxcd.io/v1
-      kind: ImageRepository
       name: liftoff
 ---
 apiVersion: networking.k8s.io/v1

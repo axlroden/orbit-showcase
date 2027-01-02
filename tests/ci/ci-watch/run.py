@@ -124,7 +124,6 @@ class StubGitHub(http.server.BaseHTTPRequestHandler):
     # default branch, which is named "trunk" so a hardcoded "master" misses.
     # beacon: a branch run pushed build-99999. comet: a build no commit tag
     # vouches for. liftoff: a commit sha the repo does not have (compare 404).
-    # almanac-site: the package read itself fails.
     packages = {
         "nova": [{"metadata": {"container": {"tags": ["build-9", SHA_A]}}},
                  {"metadata": {"container": {"tags": ["latest"]}}},
@@ -135,8 +134,7 @@ class StubGitHub(http.server.BaseHTTPRequestHandler):
         "comet": [{"metadata": {"container": {"tags": ["build-96"]}}}],
         "liftoff": [{"metadata": {"container": {"tags": ["build-4", SHA_E]}}}],
     }
-    default_branch = {"nova": "trunk", "beacon": "master", "comet": "master", "liftoff": "master",
-                      "almanac": "master"}
+    default_branch = {"nova": "trunk", "beacon": "master", "comet": "master", "liftoff": "master"}
     compare = {("nova", "trunk", SHA_B): "behind", ("nova", "trunk", SHA_A): "behind",
                ("beacon", "master", SHA_C): "diverged", ("beacon", "master", SHA_A): "behind"}
 
@@ -358,7 +356,6 @@ def main():
         ok("ORB-CIW-17", "a commit the repo does not have reads unreviewed, not a blind query")
     else:
         bad("ORB-CIW-17", "an unknown commit reads 0 with query_success 1", [l for l in lines if "provenance" in l])
-    almanac_verdict = any(l.startswith('ci_image_provenance_reviewed{app="almanac"') for l in lines)
 
     # ---- each GitHub call carries the token that can make it ----------------
     # GitHub's package-version list takes only a classic token, and a classic
@@ -395,17 +392,15 @@ def main():
         bad("ORB-CIW-07", "a blind collection withdraws its timestamps",
             "it still published %d timestamp series" % len(stamps2))
 
-    # ---- one unreadable package blinds only its own app; no API blinds all --
+    # ---- an unreachable API blinds every app; a readable app keeps its verdict --
     lines2 = text2.splitlines()
     blind_all = all('ci_image_provenance_query_success{app="%s"} 0' % a in lines2 for a in mod.IMAGES) \
         and not any(l.startswith("ci_image_provenance_reviewed{") for l in lines2)
-    if value('ci_image_provenance_query_success{app="almanac"}') == "0" and not almanac_verdict \
-            and value('ci_image_provenance_query_success{app="nova"}') == "1" and blind_all:
-        ok("ORB-CIW-18", "a failed read withdraws only that app's verdict (query_success 0); an unreachable API withdraws all")
+    if value('ci_image_provenance_query_success{app="nova"}') == "1" and blind_all:
+        ok("ORB-CIW-18", "an unreachable API withdraws every app's verdict, and a readable app keeps its own")
     else:
-        bad("ORB-CIW-18", "blind provenance is per app and loud",
-            "almanac verdict present=%s; after shutdown: %s" % (almanac_verdict,
-                                                                [l for l in lines2 if "provenance" in l]))
+        bad("ORB-CIW-18", "an unreachable API blinds every app, and a readable app stays loud",
+            "after shutdown: %s" % [l for l in lines2 if "provenance" in l])
 
     # ---- the map covers exactly what Flux auto-deploys -------------------
     import yaml

@@ -26,19 +26,6 @@ spec:
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImageRepository
 metadata:
-  name: almanac
-  namespace: flux-system
-spec:
-  # almanac-site, not almanac: the old package was hand-pushed and not
-  # repo-linked, so the repo's GITHUB_TOKEN cannot push to it.
-  image: ghcr.io/example-org/almanac-site
-  interval: 2m
-  secretRef:
-    name: ghcr-scan
----
-apiVersion: image.toolkit.fluxcd.io/v1
-kind: ImageRepository
-metadata:
   name: comet
   namespace: flux-system
 spec:
@@ -113,21 +100,6 @@ metadata:
 spec:
   imageRepositoryRef:
     name: beacon
-  filterTags:
-    pattern: '^build-(?P<num>[0-9]+)$'
-    extract: '$num'
-  policy:
-    numerical:
-      order: asc
----
-apiVersion: image.toolkit.fluxcd.io/v1
-kind: ImagePolicy
-metadata:
-  name: almanac
-  namespace: flux-system
-spec:
-  imageRepositoryRef:
-    name: almanac
   filterTags:
     pattern: '^build-(?P<num>[0-9]+)$'
     extract: '$num'
