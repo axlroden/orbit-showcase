@@ -5,20 +5,20 @@ metadata:
     namespace: wg-portal
 type: Opaque
 stringData:
-    wg2: ENC[AES256_GCM,data:OxjJPwP4rQs=,iv:Y4mv7K+4fiw4HL0lAerpWrTirqu6aQXYogtrjdmF1Wc=,tag:KRB6VTUHcmQHAm4dhFqHHA==,type:str]
-    wg3: ENC[AES256_GCM,data:bUODNXOHZNw=,iv:McZ9EGTYkjd22b2M025N/7YBsPyunAR1WAJ2QpZW+Dk=,tag:JsOIyM4gWAxaKvDr3rxbcA==,type:str]
+    wg2: ENC[AES256_GCM,data:x77dnxZi864=,iv:s3FcDL6rRLwTeRe+pEVYxr+Z75aaGp49zicJx3iuo0k=,tag:l9Gx3P9qmntLaTJKtdWeXw==,type:str]
+    wg3: ENC[AES256_GCM,data:3mac8BpxhXM=,iv:VWcuu7qDDgIuvstlsClgT7HjAO2WZyLmjx0lIRukf4I=,tag:zxotNmSRlBjUx28fcgUEEA==,type:str]
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB5UVdPaVl5VzNDL1N2UnBD
-            bEFTT0Fjc3NJaFFFYStxaVBtckFjclF2azBzCndjQkdFciszVFU2c0g0UkxHT2RO
-            SWFxQ0llMFNyTmY0NWlWRFBkZEM4a3MKLS0tIDJvdlhQblY4SmV2VGlQK2laMHhp
-            aE4xbXFyVjhsUjRhalVEMFBNQUd3SVkKANbrnMGrsbvatkJZ1iOH2Mp7stc4oqYQ
-            AevrCGeJqGi/+cy0Xacdho6cL+1IJfrPgqweNR2JTrNng2IH8tX+cg==
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBiL05XS3R5enhnUU5mN2RF
+            UWM1ZzdzblFJTkJ6M3d1U3Jhb0MxSkMvMFRjCkFtZHdTWmJnczZwTWduVDBiQVhO
+            S2YvSkkwZEo3SGFLdjV2V3FjM0tkUXcKLS0tIEh5SDJEVUVOWEFQMmdVMURnR1VZ
+            aTRVa3R1K0lFTkc3ZU8zem43KzA3WFUKtEnvbl8dmAzREQDB+0TLUX6AtETTD1fa
+            SLtVmBV/lN6LWqZ826B/QFSrNY/ylX+FpLrxC04/9iEb73b6q2R5Hw==
             -----END AGE ENCRYPTED FILE-----
           recipient: age1fdwmmn5weau6qx47sse3jsp7zq77alst7mav0ujkvkx6drntmafsgl4htu
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2027-01-02T05:37:39Z"
-    mac: ENC[AES256_GCM,data:rFZVbZsu55Ty2RZ6HNt+fg11Bvjw5ScDM1F0DdMjOZ318Z9fytklXenPaMI0hCQipEt1DzTvylkaIQVQXWwJM0/3A3CTK69q8zqFYLLp7iVHKVDJy54E0YcOlcZR+Iex5xpHo6sOdqOGoiycVPukI1sLSE7ofBVhqW0Pbd1d7uw=,iv:gjMINvUuZdIOeDFw7D9lwv8YgdItHaG99zWtf5gncpc=,tag:CapYcaSXb7TRbtrEiglMNQ==,type:str]
+    lastmodified: "2027-01-02T11:18:56Z"
+    mac: ENC[AES256_GCM,data:LC1h5yl2xgTt8j8uRQAToqXHDXUGhXosXN76QDgwGoSlzRnpRqznwdku3/07QlE63G8ZGq3b7tsaqpl6cB97DoxRK3NkiuaQRFfD6Hf8HSXcysPzyOLNBT01bx6XNtAQCVAwMtWCSwl4UZrdMl83ltwEo2caVtiOSCVvLiH7seE=,iv:I3ewSnODEgY9B9ONeiAwUALCrjm1nF/Aksuzmg2ZFcY=,tag:86gB8npI5Il0Xud76s/SDQ==,type:str]
     version: 3.13.3
